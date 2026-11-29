@@ -496,15 +496,13 @@ class MangoHudTabWidget(QWidget):
         st_lay.addLayout(st_txt, 1)
 
         self._last_active_mode = "selective"
-        self._master_enable_btn = QPushButton("MangoHud: Activado")
-        self._master_enable_btn.setObjectName("MiniPill")
-        self._master_enable_btn.setCheckable(True)
-        self._master_enable_btn.setChecked(True)
-        self._master_enable_btn.setToolTip(
+        self._master_enable_chk = QCheckBox("Activar MangoHud")
+        self._master_enable_chk.setChecked(True)
+        self._master_enable_chk.setToolTip(
             "Activa o desactiva completamente MANGOHUD=1 en tu sesión (desactívalo si alguna app/widget como KDE falla con Vulkan)"
         )
-        self._master_enable_btn.toggled.connect(self._on_master_toggled)
-        st_lay.addWidget(self._master_enable_btn)
+        self._master_enable_chk.toggled.connect(self._on_master_toggled)
+        st_lay.addWidget(self._master_enable_chk)
 
         btn_demo = QPushButton("Probar ahora")
         btn_demo.setObjectName("MiniPill")
@@ -1103,10 +1101,9 @@ class MangoHudTabWidget(QWidget):
             if c.session_mode in ("selective", "global"):
                 self._last_active_mode = c.session_mode
             is_enabled = c.session_mode != "off"
-            self._master_enable_btn.blockSignals(True)
-            self._master_enable_btn.setChecked(is_enabled)
-            self._master_enable_btn.setText("MangoHud: Activado" if is_enabled else "MangoHud: Desactivado")
-            self._master_enable_btn.blockSignals(False)
+            self._master_enable_chk.blockSignals(True)
+            self._master_enable_chk.setChecked(is_enabled)
+            self._master_enable_chk.blockSignals(False)
             for k, btn in self._mode_btns.items():
                 btn.setChecked(k == c.session_mode)
             self._flatpak_chk.setChecked(c.flatpak_enabled)
@@ -1149,10 +1146,9 @@ class MangoHudTabWidget(QWidget):
         if mode_id in ("selective", "global"):
             self._last_active_mode = mode_id
         is_enabled = mode_id != "off"
-        self._master_enable_btn.blockSignals(True)
-        self._master_enable_btn.setChecked(is_enabled)
-        self._master_enable_btn.setText("MangoHud: Activado" if is_enabled else "MangoHud: Desactivado")
-        self._master_enable_btn.blockSignals(False)
+        self._master_enable_chk.blockSignals(True)
+        self._master_enable_chk.setChecked(is_enabled)
+        self._master_enable_chk.blockSignals(False)
         for k, btn in self._mode_btns.items():
             btn.blockSignals(True)
             btn.setChecked(k == mode_id)
