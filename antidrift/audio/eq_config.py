@@ -207,7 +207,7 @@ def compute_stereo_dsp_params(
     exc_boost = w_clamped * 10.0
     return {
         "side_gain": round(side_w, 4),
-        "haas_gain": round(side_w * w_clamped * 0.65, 4),
+        "haas_gain": round(side_w * w_clamped, 4),
         "raw_side_gain": 0.0,
         "haas_delay_ms": delay_ms,
         "haas_delay_s": round(delay_ms / 1000.0, 4),
