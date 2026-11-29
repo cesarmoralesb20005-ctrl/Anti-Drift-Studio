@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import array
 import math
 import os
 import shutil
@@ -377,6 +378,78 @@ class _AudioEventThread(QThread):
             self._proc = None
 
 
+class _BeatOrbitThread(QThread):
+    """Lightweight real-time RMS/beat envelope follower on antidrift_eq_sink.monitor."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._stop_requested = False
+        self._proc: subprocess.Popen[bytes] | None = None
+        self.current_step_deg: float = 2.5
+        self.has_signal: bool = False
+
+    def stop(self) -> None:
+        self._stop_requested = True
+        if self._proc is not None and self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+            except OSError:
+                pass
+        self.wait(1000)
+
+    def run(self) -> None:
+        if not shutil.which("parec"):
+            return
+        try:
+            self._proc = subprocess.Popen(
+                [
+                    "parec",
+                    "--raw",
+                    "--format=s16le",
+                    "--channels=1",
+                    "--rate=16000",
+                    "--latency-msec=30",
+                    "-d",
+                    "antidrift_eq_sink.monitor",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+            assert self._proc.stdout is not None
+            avg_rms = 0.02
+            chunk_bytes = 1024  # 512 mono samples @ 16kHz (~32 ms)
+            while not self._stop_requested:
+                chunk = self._proc.stdout.read(chunk_bytes)
+                if not chunk or len(chunk) < 4:
+                    break
+                samples = array.array("h")
+                samples.frombytes(chunk[: len(chunk) - (len(chunk) & 1)])
+                n = len(samples)
+                if n == 0:
+                    continue
+                sq = 0
+                for s in samples:
+                    sq += s * s
+                rms = math.sqrt(sq / n) / 32768.0
+                self.has_signal = True
+                if rms < 0.002:
+                    target_step = 0.0
+                else:
+                    avg_rms = 0.92 * avg_rms + 0.08 * rms
+                    beat = min(2.6, rms / max(avg_rms, 0.008))
+                    target_step = 0.9 + 3.4 * (beat ** 1.5)
+                self.current_step_deg = 0.72 * self.current_step_deg + 0.28 * target_step
+        except OSError:
+            pass
+        finally:
+            if self._proc is not None and self._proc.poll() is None:
+                try:
+                    self._proc.terminate()
+                except OSError:
+                    pass
+            self._proc = None
+
+
 class EqTabWidget(QWidget):
     """Friendly system sound controller and 10-band PipeWire Equalizer studio."""
 
@@ -402,6 +475,7 @@ class EqTabWidget(QWidget):
 
         self._orbit_angle_deg: float = 0.0
         self._orbit_nid: int | None = None
+        self._beat_thread: _BeatOrbitThread | None = None
         self._orbit_timer = QTimer(self)
         self._orbit_timer.setInterval(50)
         self._orbit_timer.timeout.connect(self._step_surround_orbit)
@@ -433,6 +507,9 @@ class EqTabWidget(QWidget):
     def shutdown(self) -> None:
         """Flush pending equalizer timers and stop audio event watcher cleanly."""
         self._orbit_timer.stop()
+        if self._beat_thread is not None:
+            self._beat_thread.stop()
+            self._beat_thread = None
         self._mixer_poll_timer.stop()
         self._auto_refresh_timer.stop()
         if self._event_thread is not None:
@@ -1141,9 +1218,15 @@ class EqTabWidget(QWidget):
         )
         if want and not self._orbit_timer.isActive():
             self._orbit_nid = _find_eq_pipewire_node_id()
+            if self._beat_thread is None:
+                self._beat_thread = _BeatOrbitThread(self)
+                self._beat_thread.start()
             self._orbit_timer.start()
         elif not want and self._orbit_timer.isActive():
             self._orbit_timer.stop()
+            if self._beat_thread is not None:
+                self._beat_thread.stop()
+                self._beat_thread = None
 
     def _step_surround_orbit(self) -> None:
         if not self._start_background:
@@ -1153,7 +1236,12 @@ class EqTabWidget(QWidget):
             self._orbit_nid = _find_eq_pipewire_node_id()
             if self._orbit_nid is None:
                 return
-        self._orbit_angle_deg = (self._orbit_angle_deg + 3.0) % 360.0
+        step = 2.5
+        if self._beat_thread is not None and self._beat_thread.has_signal:
+            step = self._beat_thread.current_step_deg
+        if step <= 0.05:
+            return
+        self._orbit_angle_deg = (self._orbit_angle_deg + step) % 360.0
         if not set_surround_orbit_3d(
             self._orbit_nid, self._orbit_angle_deg, self._config.surround_intensity
         ):
