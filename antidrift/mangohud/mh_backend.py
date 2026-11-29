@@ -501,7 +501,7 @@ def sync_mangohud_system_files(
 
     main_conf = target_dir / "MangoHud.conf"
     main_conf.write_text(
-        render_mangohud_conf(clean, rule=None, force_no_display=(clean.session_mode == "selective")),
+        render_mangohud_conf(clean, rule=None, force_no_display=(clean.session_mode in ("selective", "off"))),
         encoding="utf-8",
     )
     written.append(main_conf)
