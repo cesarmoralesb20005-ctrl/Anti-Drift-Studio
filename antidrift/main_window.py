@@ -371,7 +371,7 @@ QPushButton#MiniPill:hover {{
     border-color: {t['accent']};
     color: #FFFFFF;
 }}
-QPushButton:checked {{
+QPushButton:checked, QPushButton#MiniPill:checked {{
     background-color: {t['accent']};
     border-color: {t['accent_bright']};
     color: #FFFFFF;
