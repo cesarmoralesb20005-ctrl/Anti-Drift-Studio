@@ -234,8 +234,8 @@ def compute_surround_dsp_params(
             "cross_gain_r": 0.0,
         }
     k = max(0.0, min(1.0, float(intensity)))
-    wrap = round(0.16 + 0.44 * k, 4)
-    cross = round(-(0.10 + 0.24 * k), 4)
+    wrap = round(0.14 + 0.36 * k, 4)
+    cross = round(-(0.08 + 0.18 * k), 4)
     sofa_g = round(0.24 + 0.30 * k, 4)
     return {
         "bass_gain": 1.0,

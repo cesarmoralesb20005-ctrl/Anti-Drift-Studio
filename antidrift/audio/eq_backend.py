@@ -390,14 +390,15 @@ def generate_pipewire_eq_conf(cfg: EqualizerConfig, target_sink: str = "") -> st
     else:
         nodes_lines.extend(
             [
-                '                    { type = builtin name = surround_apL label = bq_allpass control = { "Freq" = 520.0 "Q" = 0.707 } }',
-                '                    { type = builtin name = surround_apR label = bq_allpass control = { "Freq" = 1900.0 "Q" = 0.707 } }',
-                '                    { type = builtin name = surround_wrapDelL label = delay config = { "max-delay" = 1 } control = { "Delay (s)" = 0.0180 "Feedback" = 0.0 "Feedforward" = 0.0 } }',
-                '                    { type = builtin name = surround_wrapDelR label = delay config = { "max-delay" = 1 } control = { "Delay (s)" = 0.0290 "Feedback" = 0.0 "Feedforward" = 0.0 } }',
-                '                    { type = builtin name = surround_delL label = delay config = { "max-delay" = 1 } control = { "Delay (s)" = 0.0110 "Feedback" = 0.0 "Feedforward" = 0.0 } }',
-                '                    { type = builtin name = surround_delR label = delay config = { "max-delay" = 1 } control = { "Delay (s)" = 0.0080 "Feedback" = 0.0 "Feedforward" = 0.0 } }',
-                '                    { type = builtin name = surround_lpL label = bq_lowpass control = { "Freq" = 5500.0 "Q" = 0.707 } }',
-                '                    { type = builtin name = surround_lpR label = bq_lowpass control = { "Freq" = 5500.0 "Q" = 0.707 } }',
+                '                    { type = builtin name = surround_hp label = bq_highpass control = { "Freq" = 260.0 "Q" = 0.707 } }',
+                '                    { type = builtin name = surround_apL label = bq_allpass control = { "Freq" = 420.0 "Q" = 0.650 } }',
+                '                    { type = builtin name = surround_apR label = bq_allpass control = { "Freq" = 1480.0 "Q" = 0.650 } }',
+                '                    { type = builtin name = surround_wrapDelL label = delay config = { "max-delay" = 1 } control = { "Delay (s)" = 0.0135 "Feedback" = 0.0 "Feedforward" = 0.0 } }',
+                '                    { type = builtin name = surround_wrapDelR label = delay config = { "max-delay" = 1 } control = { "Delay (s)" = 0.0215 "Feedback" = 0.0 "Feedforward" = 0.0 } }',
+                '                    { type = builtin name = surround_delL label = delay config = { "max-delay" = 1 } control = { "Delay (s)" = 0.0075 "Feedback" = 0.0 "Feedforward" = 0.0 } }',
+                '                    { type = builtin name = surround_delR label = delay config = { "max-delay" = 1 } control = { "Delay (s)" = 0.0055 "Feedback" = 0.0 "Feedforward" = 0.0 } }',
+                '                    { type = builtin name = surround_lpL label = bq_lowpass control = { "Freq" = 10500.0 "Q" = 0.707 } }',
+                '                    { type = builtin name = surround_lpR label = bq_lowpass control = { "Freq" = 10500.0 "Q" = 0.707 } }',
                 f'                    {{ type = builtin name = surround_blendL label = mixer control = {{ "Gain 1" = {sr["direct_gain"]:.4f} "Gain 2" = {sr["wrap_gain"]:.4f} "Gain 3" = {sr["cross_gain"]:.4f} }} }}',
                 f'                    {{ type = builtin name = surround_blendR label = mixer control = {{ "Gain 1" = {sr["direct_gain"]:.4f} "Gain 2" = {sr["wrap_gain_r"]:.4f} "Gain 3" = {sr["cross_gain_r"]:.4f} }} }}',
                 f'                    {{ type = builtin name = preamp label = linear control = {{ "Mult" = {mult:.6f} "Add" = 0.0 }} }}',
@@ -451,8 +452,9 @@ def generate_pipewire_eq_conf(cfg: EqualizerConfig, target_sink: str = "") -> st
     else:
         links_lines.extend(
             [
-                '                    { output = "st_side_blend:Out" input = "surround_apL:In" }',
-                '                    { output = "st_side_blend:Out" input = "surround_apR:In" }',
+                '                    { output = "st_side_blend:Out" input = "surround_hp:In" }',
+                '                    { output = "surround_hp:Out" input = "surround_apL:In" }',
+                '                    { output = "surround_hp:Out" input = "surround_apR:In" }',
                 '                    { output = "surround_apL:Out" input = "surround_wrapDelL:In" }',
                 '                    { output = "surround_apR:Out" input = "surround_wrapDelR:In" }',
                 '                    { output = "surround_wrapDelL:Out" input = "surround_lpL:In" }',
