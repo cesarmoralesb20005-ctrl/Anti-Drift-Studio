@@ -658,11 +658,16 @@ def apply_eq_live_params(cfg: EqualizerConfig) -> bool:
     return rc == 0
 
 
-def set_surround_orbit_3d(nid: int, angle_deg: float, intensity: float = 0.5) -> bool:
-    """Smoothly orbit the whole song 360deg around the head (Front -> Right -> Behind -> Left).
+def set_surround_orbit_3d(
+    nid: int,
+    angle_deg: float,
+    intensity: float = 0.5,
+    static_vocals: bool = False,
+) -> bool:
+    """Smoothly orbit the song (or only instruments when static_vocals=True) 360deg around the head.
 
-    Modulates only mixer Gain 1/2/3 parameters (no Delay or Filter Freq changes) so there
-    are zero pops/flickers and zero compression while the music clearly revolves around you.
+    Modulates only mixer Gain 1/2/3 and elevation Gain parameters (no Delay or Filter Freq changes)
+    so there are zero pops/flickers and zero compression.
     """
     if nid is None:
         return False
@@ -672,11 +677,17 @@ def set_surround_orbit_3d(nid: int, angle_deg: float, intensity: float = 0.5) ->
     front_back = math.cos(theta)   # +1 = front, -1 = behind
     left_right = math.sin(theta)   # +1 = right, -1 = left
 
-    # Pan depth scales with intensity while guaranteeing a solid >= 0.48 floor in both ears
-    pan_depth = 0.18 + 0.22 * k
-    center_base = 0.88 - 0.08 * k * (1.0 - front_back) * 0.5
-    direct_l = max(0.48, min(1.02, center_base - pan_depth * left_right))
-    direct_r = max(0.48, min(1.02, center_base + pan_depth * left_right))
+    if static_vocals:
+        # Keep centered direct signal (vocals) locked in front while spatial wrap revolves
+        locked = round(0.95 - 0.12 * k, 4)
+        direct_l = locked
+        direct_r = locked
+    else:
+        # Pan depth scales with intensity while guaranteeing a solid >= 0.48 floor in both ears
+        pan_depth = 0.18 + 0.22 * k
+        center_base = 0.88 - 0.08 * k * (1.0 - front_back) * 0.5
+        direct_l = max(0.48, min(1.02, center_base - pan_depth * left_right))
+        direct_r = max(0.48, min(1.02, center_base + pan_depth * left_right))
 
     # Front (+/+ in-phase wrap) -> Behind (+/- out-of-phase surround wrap)
     amp = 0.28 + 0.52 * k

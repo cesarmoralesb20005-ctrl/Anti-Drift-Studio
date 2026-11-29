@@ -880,6 +880,46 @@ class EqTabWidget(QWidget):
         )
         sr_sl_row.addWidget(self._surround_val_lbl)
         s_lay.addLayout(sr_sl_row)
+
+        sr_spd_row = QHBoxLayout()
+        sr_spd_row.setSpacing(8)
+        spd_lbl = QLabel("Velocidad 3D:")
+        spd_lbl.setObjectName("MutedNote")
+        sr_spd_row.addWidget(spd_lbl)
+        self._surround_speed_slider = _DoubleClickResetSlider(Qt.Horizontal)
+        self._surround_speed_slider.setRange(20, 250)
+        self._surround_speed_slider.setSingleStep(10)
+        self._surround_speed_slider.setValue(100)
+        self._surround_speed_slider.setToolTip(
+            "Velocidad de giro del efecto 3D (doble clic para volver a 1.0x)"
+        )
+        self._surround_speed_slider.valueChanged.connect(self._on_surround_speed_changed)
+        self._surround_speed_slider.reset_requested.connect(
+            lambda: self._surround_speed_slider.setValue(100)
+        )
+        sr_spd_row.addWidget(self._surround_speed_slider, 1)
+
+        self._surround_speed_lbl = QLabel("1.0x")
+        self._surround_speed_lbl.setMinimumWidth(48)
+        self._surround_speed_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self._surround_speed_lbl.setStyleSheet(
+            "font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #38BDF8;"
+        )
+        sr_spd_row.addWidget(self._surround_speed_lbl)
+
+        self._surround_mode_btns: dict[str, QPushButton] = {}
+        for sm_id, sm_lbl, sm_tip in (
+            ("beat", "Al ritmo (Default)", "Toda la canción gira al ritmo de la música"),
+            ("static_vocals", "Voz fija", "La voz se queda al centro y gira el ambiente/instrumentos"),
+        ):
+            mb = QPushButton(sm_lbl)
+            mb.setObjectName("MiniPill")
+            mb.setCheckable(True)
+            mb.setToolTip(sm_tip)
+            mb.clicked.connect(lambda _=False, k=sm_id: self._on_surround_mode_selected(k))
+            self._surround_mode_btns[sm_id] = mb
+            sr_spd_row.addWidget(mb)
+        s_lay.addLayout(sr_spd_row)
         lay.addWidget(st_card)
 
         # ── Card 4: Per-Application Mixer ──
@@ -950,6 +990,10 @@ class EqTabWidget(QWidget):
             self._btn_surround.setChecked(c.surround_enabled)
             self._stereo_slider.setValue(int(round(c.stereo_width * 100.0)))
             self._surround_slider.setValue(int(round(c.surround_intensity * 100.0)))
+            self._surround_speed_slider.setValue(int(round(c.surround_speed * 100.0)))
+            self._surround_speed_lbl.setText(f"{c.surround_speed:.1f}x")
+            for mk, mb in self._surround_mode_btns.items():
+                mb.setChecked(mk == c.surround_mode)
             self._update_stereo_ui_labels()
 
             for i, g in enumerate(c.band_gains):
@@ -1236,14 +1280,19 @@ class EqTabWidget(QWidget):
             self._orbit_nid = _find_eq_pipewire_node_id()
             if self._orbit_nid is None:
                 return
-        step = 2.5
-        if self._beat_thread is not None and self._beat_thread.has_signal:
-            step = self._beat_thread.current_step_deg
+        static_vocals = self._config.surround_mode == "static_vocals"
+        base_step = 2.5
+        if not static_vocals and self._beat_thread is not None and self._beat_thread.has_signal:
+            base_step = self._beat_thread.current_step_deg
+        step = base_step * float(self._config.surround_speed)
         if step <= 0.05:
             return
         self._orbit_angle_deg = (self._orbit_angle_deg + step) % 360.0
         if not set_surround_orbit_3d(
-            self._orbit_nid, self._orbit_angle_deg, self._config.surround_intensity
+            self._orbit_nid,
+            self._orbit_angle_deg,
+            self._config.surround_intensity,
+            static_vocals=static_vocals,
         ):
             self._orbit_nid = None
 
@@ -1289,6 +1338,24 @@ class EqTabWidget(QWidget):
         if self._syncing:
             return
         self._schedule_live_update()
+
+    def _on_surround_speed_changed(self, val: int) -> None:
+        spd = round(max(0.2, min(2.5, val / 100.0)), 2)
+        self._config.surround_speed = spd
+        self._surround_speed_lbl.setText(f"{spd:.1f}x")
+        if self._syncing:
+            return
+        self._save_timer.start()
+
+    def _on_surround_mode_selected(self, mode_id: str) -> None:
+        if self._syncing:
+            return
+        self._config.surround_mode = mode_id if mode_id in ("beat", "static_vocals") else "beat"
+        for mk, mb in self._surround_mode_btns.items():
+            mb.blockSignals(True)
+            mb.setChecked(mk == self._config.surround_mode)
+            mb.blockSignals(False)
+        self._save_timer.start()
 
     def _on_stereo_width_changed(self, val: int) -> None:
         width = round(max(0.0, min(1.0, val / 100.0)), 2)

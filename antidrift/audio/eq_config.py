@@ -139,6 +139,8 @@ class EqualizerConfig:
     stereo_width: float = 0.5
     surround_enabled: bool = False
     surround_intensity: float = 0.5
+    surround_mode: str = "beat"   # "beat" | "static_vocals"
+    surround_speed: float = 1.0   # 0.2 .. 2.5x
 
     def copy(self) -> EqualizerConfig:
         return replace(
@@ -176,6 +178,12 @@ class EqualizerConfig:
             stereo_width=round(max(0.0, min(1.0, float(self.stereo_width))), 2),
             surround_enabled=bool(self.surround_enabled),
             surround_intensity=round(max(0.0, min(1.0, float(self.surround_intensity))), 2),
+            surround_mode=(
+                self.surround_mode
+                if self.surround_mode in ("beat", "static_vocals")
+                else "beat"
+            ),
+            surround_speed=round(max(0.2, min(2.5, float(self.surround_speed))), 2),
         )
 
 
@@ -366,6 +374,8 @@ def load_eq_config(path: Path | None = None) -> EqualizerConfig:
             stereo_width=float(data.get("stereo_width", 0.5)),
             surround_enabled=bool(data.get("surround_enabled", False)),
             surround_intensity=float(data.get("surround_intensity", 0.5)),
+            surround_mode=str(data.get("surround_mode", "beat")),
+            surround_speed=float(data.get("surround_speed", 1.0)),
         )
         return cfg.clamped()
     except (OSError, ValueError, TypeError):
