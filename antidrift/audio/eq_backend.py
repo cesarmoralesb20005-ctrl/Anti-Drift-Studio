@@ -647,7 +647,11 @@ def apply_eq_live_params(cfg: EqualizerConfig) -> bool:
 
 
 def set_surround_orbit_3d(nid: int, angle_deg: float, intensity: float = 0.5) -> bool:
-    """Modulate Stereo 3D wrap/cross gains, Haas delays, and front/back brightness for a 360deg orbit."""
+    """Smoothly modulate Stereo 3D mixer gains for a click-free 360deg front-to-back orbit.
+
+    Only mixer Gain parameters are updated live (delays and biquad frequencies stay fixed)
+    so PipeWire never jumps delay read pointers or produces zipper/pop artifacts.
+    """
     if nid is None:
         return False
     import math
@@ -657,29 +661,19 @@ def set_surround_orbit_3d(nid: int, angle_deg: float, intensity: float = 0.5) ->
     front_back = math.cos(theta)   # +1 = front, -1 = behind
     left_right = math.sin(theta)   # +1 = right, -1 = left
 
-    # Front: in-phase (+/+), short delay (4-6ms), bright (14kHz)
-    # Behind: phase-wrapped (+/-), deeper delay (18-26ms), warmer (6.2kHz)
+    # Smoothly sweep polarity across front (+/+) -> sides -> behind (+/-)
+    phase_r = max(-1.0, min(1.0, front_back * 1.35))
     wrap_l = amp * (0.65 - 0.30 * left_right)
-    wrap_r = amp * (0.65 + 0.30 * left_right) * (1.0 if front_back >= 0.0 else -1.0)
-    # Smoothly blend polarity across the side transition
-    wrap_r = amp * (0.65 + 0.30 * left_right) * max(-1.0, min(1.0, front_back * 1.4))
-    cross_l = -amp * (0.38 + 0.22 * left_right) * (0.55 - 0.45 * front_back)
-    cross_r = amp * (0.38 - 0.22 * left_right) * (0.55 - 0.45 * front_back)
-
-    del_base = 0.015 - 0.010 * front_back  # 0.005s front -> 0.025s behind
-    del_l = max(0.003, del_base * (1.0 + 0.22 * left_right))
-    del_r = max(0.003, del_base * (1.0 - 0.22 * left_right))
-    lp_freq = 10200.0 + 3800.0 * front_back  # 14000Hz front -> 6400Hz behind
+    wrap_r = amp * (0.65 + 0.30 * left_right) * phase_r
+    rear_amt = 0.55 - 0.45 * front_back
+    cross_l = -amp * (0.36 + 0.20 * left_right) * rear_amt
+    cross_r = amp * (0.36 - 0.20 * left_right) * rear_amt
 
     tokens = [
         f'"surround_blendL:Gain 2" {wrap_l:.4f}',
         f'"surround_blendL:Gain 3" {cross_l:.4f}',
         f'"surround_blendR:Gain 2" {wrap_r:.4f}',
         f'"surround_blendR:Gain 3" {cross_r:.4f}',
-        f'"surround_wrapDelL:Delay (s)" {del_l:.4f}',
-        f'"surround_wrapDelR:Delay (s)" {del_r:.4f}',
-        f'"surround_lpL:Freq" {lp_freq:.1f}',
-        f'"surround_lpR:Freq" {lp_freq:.1f}',
     ]
     pod = "{ params = [ " + " ".join(tokens) + " ] }"
     rc, _, _ = _run(["pw-cli", "s", str(nid), "Props", pod], timeout=1.5)

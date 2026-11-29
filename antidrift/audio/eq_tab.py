@@ -403,7 +403,7 @@ class EqTabWidget(QWidget):
         self._orbit_angle_deg: float = 0.0
         self._orbit_nid: int | None = None
         self._orbit_timer = QTimer(self)
-        self._orbit_timer.setInterval(90)
+        self._orbit_timer.setInterval(60)
         self._orbit_timer.timeout.connect(self._step_surround_orbit)
 
         self._save_timer = QTimer(self)
@@ -1153,7 +1153,7 @@ class EqTabWidget(QWidget):
             self._orbit_nid = _find_eq_pipewire_node_id()
             if self._orbit_nid is None:
                 return
-        self._orbit_angle_deg = (self._orbit_angle_deg + 5.0) % 360.0
+        self._orbit_angle_deg = (self._orbit_angle_deg + 2.5) % 360.0
         if not set_surround_orbit_3d(
             self._orbit_nid, self._orbit_angle_deg, self._config.surround_intensity
         ):
