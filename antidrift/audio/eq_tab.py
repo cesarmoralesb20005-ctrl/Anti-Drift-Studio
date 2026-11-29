@@ -1131,20 +1131,8 @@ class EqTabWidget(QWidget):
         self._sync_orbit_timer()
 
     def _sync_orbit_timer(self) -> None:
-        if not self._start_background:
-            return
-        want = bool(
-            self._config.enabled
-            and self._config.surround_enabled
-            and not self._config.bypass
-        )
-        if want and not self._orbit_timer.isActive():
-            self._orbit_nid = _find_eq_pipewire_node_id()
-            self._orbit_timer.start()
-        elif not want and self._orbit_timer.isActive():
+        if self._orbit_timer.isActive():
             self._orbit_timer.stop()
-            if self._orbit_nid is not None:
-                set_surround_orbit_azimuth(self._orbit_nid, 125.0, -125.0, 18.0)
 
     def _step_surround_orbit(self) -> None:
         if not self._start_background:

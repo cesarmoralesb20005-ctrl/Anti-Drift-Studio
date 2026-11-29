@@ -368,7 +368,8 @@ def generate_pipewire_eq_conf(cfg: EqualizerConfig, target_sink: str = "") -> st
         '                    { type = builtin name = st_outL label = mixer control = { "Gain 1" = 1.0 "Gain 2" = 1.0 } }',
         '                    { type = builtin name = st_outR label = mixer control = { "Gain 1" = 1.0 "Gain 2" = -1.0 } }',
     ]
-    sofa_file = find_sofa_hrtf_path()
+    # Use the uncompressed Mid/Side + allpass + 18ms/29ms spatial wrap Stereo 3D graph
+    sofa_file = None
     if sofa_file:
         nodes_lines.extend(
             [
@@ -564,7 +565,7 @@ def _node_has_stereo_graph(obj: dict | None) -> bool:
     for entry in props_list:
         if isinstance(entry, dict):
             params = entry.get("params") or []
-            if "surround_tameL:Gain" in params or "surround_wrapDelL:Delay (s)" in params:
+            if "surround_wrapDelL:Delay (s)" in params:
                 return True
     return False
 
@@ -599,7 +600,8 @@ def apply_eq_live_params(cfg: EqualizerConfig) -> bool:
     st = compute_stereo_dsp_params(cfg.stereo_enabled, cfg.stereo_width, bypass=cfg.bypass)
     sr = compute_surround_dsp_params(cfg.surround_enabled, cfg.surround_intensity, bypass=cfg.bypass)
 
-    sofa_file = find_sofa_hrtf_path()
+    # Use the uncompressed Mid/Side + allpass + 18ms/29ms spatial wrap Stereo 3D graph
+    sofa_file = None
     g2_l = sr["sofa_gain"] if sofa_file else sr["wrap_gain"]
     g3_l = sr["sofa_cross_gain"] if sofa_file else sr["cross_gain"]
     g2_r = sr["sofa_cross_gain"] if sofa_file else sr["wrap_gain_r"]
