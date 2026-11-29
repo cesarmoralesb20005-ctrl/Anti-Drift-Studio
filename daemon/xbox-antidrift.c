@@ -14,6 +14,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1970,7 +1971,25 @@ static void refresh_low_latency(const PadInstance *pads, const Config *global_cf
     apply_low_latency_os(want_ll);
 }
 
+static int pad_src_is_alive(const PadInstance *pad) {
+    if (!pad->active || pad->src_fd < 0) return 0;
+    struct stat st_fd;
+    struct stat st_path;
+    if (fstat(pad->src_fd, &st_fd) != 0) return 0;
+    if (stat(pad->dev_path, &st_path) != 0) return 0;
+    if (st_fd.st_rdev != st_path.st_rdev || st_fd.st_ino != st_path.st_ino) return 0;
+    char name_buf[64] = {0};
+    if (ioctl(pad->src_fd, EVIOCGNAME(sizeof(name_buf)), name_buf) < 0) return 0;
+    return 1;
+}
+
 static void scan_and_sync_pads(PadInstance *pads, const Config *global_cfg) {
+    for (int i = 0; i < MAX_PADS; i++) {
+        if (pads[i].active && !pad_src_is_alive(&pads[i])) {
+            detach_pad(&pads[i]);
+        }
+    }
+
     GamepadCandidate cands[16];
     int count = list_gamepad_candidates(cands, 16);
 
@@ -1999,6 +2018,19 @@ static void scan_and_sync_pads(PadInstance *pads, const Config *global_cfg) {
             attach_pad(pads, chosen_ev, chosen_dev, global_cfg);
         }
     } else {
+        for (int i = 0; i < MAX_PADS; i++) {
+            if (!pads[i].active) continue;
+            int still_present = 0;
+            for (int c = 0; c < count; c++) {
+                if (strcmp(pads[i].dev_path, cands[c].dev_node) == 0) {
+                    still_present = 1;
+                    break;
+                }
+            }
+            if (!still_present) {
+                detach_pad(&pads[i]);
+            }
+        }
         for (int i = 0; i < count; i++) {
             attach_pad(pads, cands[i].ev_name, cands[i].dev_node, global_cfg);
         }
@@ -2427,6 +2459,7 @@ int main(void) {
             if (pfds[k].revents & (POLLERR | POLLHUP | POLLNVAL)) {
                 if (kind <= 1) {
                     detach_pad(&pads[idx]);
+                    last_rescan = 0;
                 } else {
                     close_wheel_aux(&pads[idx]);
                 }
@@ -2446,6 +2479,7 @@ int main(void) {
                 } else {
                     if (process_pad_events(&pads[idx]) < 0) {
                         detach_pad(&pads[idx]);
+                        last_rescan = 0;
                     }
                 }
             }

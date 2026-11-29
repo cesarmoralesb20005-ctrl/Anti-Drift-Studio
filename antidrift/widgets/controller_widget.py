@@ -1233,11 +1233,11 @@ class ControllerWidget(QWidget):
 
     def _draw_battery_badge(self, p: QPainter) -> None:
         lvl = self._state.battery_level
-        if lvl is None:
-            return
-        pct = max(0, min(100, int(lvl)))
         chg = bool(self._state.battery_charging)
-        pill_w = 136.0 if chg else 82.0
+        if lvl is None and not chg:
+            return
+        pct = max(0, min(100, int(lvl))) if lvl is not None else None
+        pill_w = (136.0 if pct is not None else 108.0) if chg else 82.0
         pill_x = (self.LOGICAL_W - pill_w) * 0.5
         pill = QRectF(pill_x, 18.0, pill_w, 24.0)
         p.setPen(QPen(QColor("#38BDF8") if chg else QColor("#242E3A"), 1.2))
@@ -1246,9 +1246,9 @@ class ControllerWidget(QWidget):
 
         if chg:
             fill_col = QColor("#38BDF8")
-        elif pct >= 50:
+        elif pct is not None and pct >= 50:
             fill_col = QColor("#10B981")
-        elif pct >= 20:
+        elif pct is not None and pct >= 20:
             fill_col = QColor("#F59E0B")
         else:
             fill_col = QColor("#EF4444")
@@ -1263,7 +1263,8 @@ class ControllerWidget(QWidget):
         p.setBrush(QColor("#94A3B8"))
         p.drawRoundedRect(QRectF(bx + bw + 0.5, by + 3.5, 2.5, 5.0), 1.0, 1.0)
 
-        inner_w = max(0.0, (bw - 4.0) * (pct / 100.0))
+        fill_pct = pct if pct is not None else 60
+        inner_w = max(0.0, (bw - 4.0) * (fill_pct / 100.0))
         if inner_w > 0.5:
             p.setBrush(fill_col)
             p.drawRoundedRect(QRectF(bx + 2.0, by + 2.0, inner_w, bh - 4.0), 1.2, 1.2)
@@ -1287,10 +1288,11 @@ class ControllerWidget(QWidget):
 
             p.setPen(QColor("#BAE6FD"))
             p.setFont(QFont("JetBrains Mono", 8.0, QFont.Bold))
+            chg_txt = f"{pct}% Cargando" if pct is not None else "Cargando"
             p.drawText(
-                QRectF(lx + 9.0, 18.0, 88.0, 24.0),
+                QRectF(lx + 9.0, 18.0, pill_x + pill_w - (lx + 11.0), 24.0),
                 Qt.AlignCenter,
-                f"{pct}% Cargando",
+                chg_txt,
             )
         else:
             p.setPen(QColor("#E2E8F0"))

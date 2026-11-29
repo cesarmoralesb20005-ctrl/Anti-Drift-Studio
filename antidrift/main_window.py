@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+import time
 
 from PySide6.QtCore import QByteArray, QPointF, QRectF, QThread, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QIcon, QPainter, QPen, QPixmap
@@ -634,8 +635,10 @@ class MainWindow(QMainWindow):
         self._bat_prev_charging: bool | None = None
         self._bat_prev_level: int | None = None
         self._bat_low_notified = False
+        self._bat_low_last_at: float = 0.0
         self._bat_full_notified = False
         self._conn_prev_connected: bool | None = None
+        self._conn_last_chime_at: float = 0.0
         self._syncing_widgets = False
         self._service_active = False
         self._force_quit = False
@@ -2173,6 +2176,8 @@ class MainWindow(QMainWindow):
             self._refresh_logs()
 
     def _refresh_device_selector(self) -> None:
+        if self._reader is not None and not self._reader.isRunning():
+            self._reader.start()
         devs = list_physical_controllers()
         self._connected_devs_cache = devs
         self._device_combo.blockSignals(True)
@@ -3029,52 +3034,74 @@ class MainWindow(QMainWindow):
             self._conn_prev_connected = is_conn
             return
         if not self._conn_prev_connected and is_conn:
+            self._conn_last_chime_at = time.monotonic()
             play_controller_connected_chime()
         elif self._conn_prev_connected and not is_conn:
             play_controller_disconnected_chime()
             self._bat_prev_device_id = None
             self._bat_prev_charging = None
             self._bat_prev_level = None
+            self._bat_low_last_at = 0.0
         self._conn_prev_connected = is_conn
 
+    def _emit_battery_low_alert(self, lvl: int) -> None:
+        self._bat_low_last_at = time.monotonic()
+        self.statusBar().showMessage(f"Batería baja del mando ({lvl}%)", 4500)
+        if time.monotonic() - self._conn_last_chime_at < 0.4:
+            QTimer.singleShot(550, play_battery_low_chime)
+        else:
+            play_battery_low_chime()
+
     def _check_battery_sounds(self, state: ControllerState) -> None:
-        if state.battery_level is None:
+        chg = bool(state.battery_charging)
+        if state.battery_level is None and not chg:
             return
         dev_id = state.physical_stable_id or state.physical_path or "__default__"
-        lvl = max(0, min(100, int(state.battery_level)))
-        chg = bool(state.battery_charging)
+        lvl = max(0, min(100, int(state.battery_level))) if state.battery_level is not None else None
+        now = time.monotonic()
 
         if dev_id != self._bat_prev_device_id:
             self._bat_prev_device_id = dev_id
             self._bat_prev_charging = chg
             self._bat_prev_level = lvl
-            self._bat_full_notified = lvl >= 100
-            self._bat_low_notified = lvl <= 20 and not chg
-            if self._bat_low_notified:
-                play_battery_low_chime()
+            self._bat_full_notified = lvl is not None and lvl >= 100
+            self._bat_low_notified = lvl is not None and lvl <= 20 and not chg
+            if self._bat_low_notified and lvl is not None:
+                self._emit_battery_low_alert(lvl)
             return
 
         prev_chg = self._bat_prev_charging
         if prev_chg is False and chg:
             self._bat_low_notified = False
+            self._bat_low_last_at = 0.0
             play_battery_charging_chime()
         elif prev_chg is True and not chg:
             play_battery_unplugged_chime()
 
-        if chg and lvl >= 100 and not self._bat_full_notified:
-            self._bat_full_notified = True
-            play_battery_full_chime()
-        elif lvl < 98:
-            self._bat_full_notified = False
+        if lvl is not None:
+            if chg and lvl >= 100 and not self._bat_full_notified:
+                self._bat_full_notified = True
+                play_battery_full_chime()
+            elif lvl < 98:
+                self._bat_full_notified = False
 
-        if not chg and lvl <= 20 and not self._bat_low_notified:
-            self._bat_low_notified = True
-            play_battery_low_chime()
-        elif chg or lvl >= 25:
-            self._bat_low_notified = False
+            if not chg and lvl <= 20:
+                repeat_interval = 90.0 if lvl <= 10 else (180.0 if lvl <= 15 else 0.0)
+                should_repeat = (
+                    repeat_interval > 0.0
+                    and self._bat_low_notified
+                    and (now - self._bat_low_last_at >= repeat_interval)
+                )
+                if not self._bat_low_notified or should_repeat:
+                    self._bat_low_notified = True
+                    self._emit_battery_low_alert(lvl)
+            elif chg or lvl >= 25:
+                self._bat_low_notified = False
+                self._bat_low_last_at = 0.0
 
         self._bat_prev_charging = chg
-        self._bat_prev_level = lvl
+        if lvl is not None:
+            self._bat_prev_level = lvl
 
     def _on_clip_notification(self, title: str, msg: str, clip_path: str = "") -> None:
         self.statusBar().showMessage(f"{title}: {msg}", 4500)

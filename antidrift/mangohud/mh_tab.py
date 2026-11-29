@@ -495,6 +495,17 @@ class MangoHudTabWidget(QWidget):
         st_txt.addWidget(self._install_status_lbl)
         st_lay.addLayout(st_txt, 1)
 
+        self._last_active_mode = "selective"
+        self._master_enable_btn = QPushButton("MangoHud: Activado")
+        self._master_enable_btn.setObjectName("MiniPill")
+        self._master_enable_btn.setCheckable(True)
+        self._master_enable_btn.setChecked(True)
+        self._master_enable_btn.setToolTip(
+            "Activa o desactiva completamente MANGOHUD=1 en tu sesión (desactívalo si alguna app/widget como KDE falla con Vulkan)"
+        )
+        self._master_enable_btn.toggled.connect(self._on_master_toggled)
+        st_lay.addWidget(self._master_enable_btn)
+
         btn_demo = QPushButton("Probar ahora")
         btn_demo.setObjectName("MiniPill")
         btn_demo.setToolTip("Abre una ventana de prueba rápida para ver tu HUD real")
@@ -524,6 +535,7 @@ class MangoHudTabWidget(QWidget):
         for mid, mlabel, mtip in (
             ("selective", "Solo en mis juegos elegidos (Recomendado)", "Solo aparece en las ventanas/juegos de la lista de abajo"),
             ("global", "En todos los juegos automáticamente", "Aparece en cualquier juego Vulkan/OpenGL que abras"),
+            ("off", "Desactivado (solo manual / mangohud %command%)", "Quita MANGOHUD=1 de la sesión; no se inyecta en escritorio ni apps"),
         ):
             b = QPushButton(mlabel)
             b.setObjectName("MiniPill")
@@ -668,13 +680,6 @@ class MangoHudTabWidget(QWidget):
 
         adv_tools = QHBoxLayout()
         adv_tools.setSpacing(8)
-        b_off = QPushButton("Modo manual (Solo lanzar aquí / Steam)")
-        b_off.setObjectName("MiniPill")
-        b_off.setCheckable(True)
-        b_off.setToolTip("No activa MANGOHUD=1 en sesión; solo al abrir desde aquí o con mangohud %command%")
-        b_off.clicked.connect(lambda _=False: self._on_session_mode_selected("off"))
-        self._mode_btns["off"] = b_off
-        adv_tools.addWidget(b_off)
 
         btn_toggle_live = QPushButton("Mostrar/Ocultar en vivo")
         btn_toggle_live.setObjectName("MiniPill")
@@ -1095,6 +1100,13 @@ class MangoHudTabWidget(QWidget):
         self._syncing = True
         try:
             c = self._config
+            if c.session_mode in ("selective", "global"):
+                self._last_active_mode = c.session_mode
+            is_enabled = c.session_mode != "off"
+            self._master_enable_btn.blockSignals(True)
+            self._master_enable_btn.setChecked(is_enabled)
+            self._master_enable_btn.setText("MangoHud: Activado" if is_enabled else "MangoHud: Desactivado")
+            self._master_enable_btn.blockSignals(False)
             for k, btn in self._mode_btns.items():
                 btn.setChecked(k == c.session_mode)
             self._flatpak_chk.setChecked(c.flatpak_enabled)
@@ -1122,10 +1134,25 @@ class MangoHudTabWidget(QWidget):
             self._syncing = False
         self._preview.set_preview_config(self._config)
 
+    def _on_master_toggled(self, checked: bool) -> None:
+        if self._syncing:
+            return
+        target_mode = (self._last_active_mode or "selective") if checked else "off"
+        if not checked and self._config.flatpak_enabled:
+            sync_flatpak_mangohud(False)
+        self._on_session_mode_selected(target_mode)
+
     def _on_session_mode_selected(self, mode_id: str) -> None:
         if self._syncing:
             return
         self._config.session_mode = mode_id
+        if mode_id in ("selective", "global"):
+            self._last_active_mode = mode_id
+        is_enabled = mode_id != "off"
+        self._master_enable_btn.blockSignals(True)
+        self._master_enable_btn.setChecked(is_enabled)
+        self._master_enable_btn.setText("MangoHud: Activado" if is_enabled else "MangoHud: Desactivado")
+        self._master_enable_btn.blockSignals(False)
         for k, btn in self._mode_btns.items():
             btn.blockSignals(True)
             btn.setChecked(k == mode_id)

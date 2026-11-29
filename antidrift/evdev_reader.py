@@ -7,6 +7,7 @@ import fcntl
 import os
 import select
 import struct
+import sys
 import threading
 import time
 from collections import deque
@@ -911,7 +912,7 @@ def _query_gamesir_battery_hidraw(vid: str) -> tuple[int | None, bool]:
                 if len(data) >= 19 and data[0] == 0x01 and data[1] != 0x00:
                     bat_raw = int(data[18])
                     if bat_raw == 0xFF:
-                        return 100, True
+                        return None, True
                     return min(100, bat_raw & 0x7F), bool(bat_raw & 0x80)
         except OSError:
             pass
@@ -939,7 +940,7 @@ def read_controller_battery(
     vid = vid_pid.split(":")[0].lower() if vid_pid else ""
     if power_supply_root is None and (vid == "3537" or "gamesir" in (name or "").lower()):
         lvl, chg = _query_gamesir_battery_hidraw("3537")
-        if lvl is not None:
+        if lvl is not None or chg:
             return lvl, chg
 
     ps_root = power_supply_root or Path("/sys/class/power_supply")
@@ -1232,6 +1233,18 @@ class ControllerReaderThread(QThread):
                 )
 
     def run(self) -> None:
+        while not self._stop_requested:
+            try:
+                self._run_poll_loop()
+            except Exception as exc:
+                print(
+                    f"[antidrift] ControllerReaderThread recovered from error: {exc}",
+                    file=sys.stderr,
+                )
+                self.state_updated.emit(ControllerState(mode="disconnected"))
+                time.sleep(0.35)
+
+    def _run_poll_loop(self) -> None:
         stream_fd: int | None = None
         raw_fd: int | None = None
         stream_path: str | None = None
@@ -1524,7 +1537,7 @@ class ControllerReaderThread(QThread):
                                     raw_btns[bname] = True
                             if virtual_stalled:
                                 with self._lock:
-                                    nin_swap = bool(self._config.nintendo_layout)
+                                    nin_swap = bool(self._config.swap_nintendo)
                                 if nin_swap:
                                     raw_btns["A"], raw_btns["B"] = raw_btns["B"], raw_btns["A"]
                                     raw_btns["X"], raw_btns["Y"] = raw_btns["Y"], raw_btns["X"]
