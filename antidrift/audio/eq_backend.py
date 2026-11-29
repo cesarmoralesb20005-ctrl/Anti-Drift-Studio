@@ -660,11 +660,11 @@ def set_surround_orbit_3d(nid: int, angle_deg: float, intensity: float = 0.5) ->
     front_back = math.cos(theta)   # +1 = front, -1 = behind
     left_right = math.sin(theta)   # +1 = right, -1 = left
 
-    # Pan depth scales with intensity (at 100%, sweeps strongly L <-> R while keeping presence)
-    pan_depth = 0.25 + 0.48 * k
-    center_base = 0.86 - 0.14 * k * (1.0 - front_back) * 0.5  # slightly softer in rear
-    direct_l = max(0.18, min(1.05, center_base - pan_depth * left_right))
-    direct_r = max(0.18, min(1.05, center_base + pan_depth * left_right))
+    # Pan depth scales with intensity while guaranteeing a solid >= 0.48 floor in both ears
+    pan_depth = 0.18 + 0.22 * k
+    center_base = 0.88 - 0.08 * k * (1.0 - front_back) * 0.5
+    direct_l = max(0.48, min(1.02, center_base - pan_depth * left_right))
+    direct_r = max(0.48, min(1.02, center_base + pan_depth * left_right))
 
     # Front (+/+ in-phase wrap) -> Behind (+/- out-of-phase surround wrap)
     amp = 0.28 + 0.52 * k
