@@ -647,31 +647,39 @@ def apply_eq_live_params(cfg: EqualizerConfig) -> bool:
 
 
 def set_surround_orbit_3d(nid: int, angle_deg: float, intensity: float = 0.5) -> bool:
-    """Smoothly modulate Stereo 3D mixer gains for a click-free 360deg front-to-back orbit.
+    """Smoothly orbit the whole song 360deg around the head (Front -> Right -> Behind -> Left).
 
-    Only mixer Gain parameters are updated live (delays and biquad frequencies stay fixed)
-    so PipeWire never jumps delay read pointers or produces zipper/pop artifacts.
+    Modulates only mixer Gain 1/2/3 parameters (no Delay or Filter Freq changes) so there
+    are zero pops/flickers and zero compression while the music clearly revolves around you.
     """
     if nid is None:
         return False
     import math
     k = max(0.0, min(1.0, float(intensity)))
-    amp = 0.36 + 0.56 * k
     theta = math.radians(angle_deg)
     front_back = math.cos(theta)   # +1 = front, -1 = behind
     left_right = math.sin(theta)   # +1 = right, -1 = left
 
-    # Smoothly sweep polarity across front (+/+) -> sides -> behind (+/-)
-    phase_r = max(-1.0, min(1.0, front_back * 1.35))
-    wrap_l = amp * (0.65 - 0.30 * left_right)
-    wrap_r = amp * (0.65 + 0.30 * left_right) * phase_r
+    # Pan depth scales with intensity (at 100%, sweeps strongly L <-> R while keeping presence)
+    pan_depth = 0.25 + 0.48 * k
+    center_base = 0.86 - 0.14 * k * (1.0 - front_back) * 0.5  # slightly softer in rear
+    direct_l = max(0.18, min(1.05, center_base - pan_depth * left_right))
+    direct_r = max(0.18, min(1.05, center_base + pan_depth * left_right))
+
+    # Front (+/+ in-phase wrap) -> Behind (+/- out-of-phase surround wrap)
+    amp = 0.28 + 0.52 * k
+    phase_r = max(-1.0, min(1.0, front_back * 1.4))
     rear_amt = 0.55 - 0.45 * front_back
-    cross_l = -amp * (0.36 + 0.20 * left_right) * rear_amt
-    cross_r = amp * (0.36 - 0.20 * left_right) * rear_amt
+    wrap_l = amp * (0.55 - 0.35 * left_right) * (0.45 + 0.55 * rear_amt)
+    wrap_r = amp * (0.55 + 0.35 * left_right) * (0.45 + 0.55 * rear_amt) * phase_r
+    cross_l = -amp * (0.35 + 0.25 * left_right) * rear_amt
+    cross_r = amp * (0.35 - 0.25 * left_right) * rear_amt
 
     tokens = [
+        f'"surround_blendL:Gain 1" {direct_l:.4f}',
         f'"surround_blendL:Gain 2" {wrap_l:.4f}',
         f'"surround_blendL:Gain 3" {cross_l:.4f}',
+        f'"surround_blendR:Gain 1" {direct_r:.4f}',
         f'"surround_blendR:Gain 2" {wrap_r:.4f}',
         f'"surround_blendR:Gain 3" {cross_r:.4f}',
     ]
