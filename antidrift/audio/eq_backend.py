@@ -402,6 +402,10 @@ def generate_pipewire_eq_conf(cfg: EqualizerConfig, target_sink: str = "") -> st
                 '                    { type = builtin name = surround_lpR label = bq_lowpass control = { "Freq" = 12000.0 "Q" = 0.707 } }',
                 f'                    {{ type = builtin name = surround_blendL label = mixer control = {{ "Gain 1" = {sr["direct_gain"]:.4f} "Gain 2" = {sr["wrap_gain"]:.4f} "Gain 3" = {sr["cross_gain"]:.4f} }} }}',
                 f'                    {{ type = builtin name = surround_blendR label = mixer control = {{ "Gain 1" = {sr["direct_gain"]:.4f} "Gain 2" = {sr["wrap_gain_r"]:.4f} "Gain 3" = {sr["cross_gain_r"]:.4f} }} }}',
+                '                    { type = builtin name = surround_elevChestL label = bq_peaking control = { "Freq" = 280.0 "Q" = 1.100 "Gain" = 0.0 } }',
+                '                    { type = builtin name = surround_elevChestR label = bq_peaking control = { "Freq" = 280.0 "Q" = 1.100 "Gain" = 0.0 } }',
+                '                    { type = builtin name = surround_elevAirL label = bq_peaking control = { "Freq" = 7500.0 "Q" = 1.200 "Gain" = 0.0 } }',
+                '                    { type = builtin name = surround_elevAirR label = bq_peaking control = { "Freq" = 7500.0 "Q" = 1.200 "Gain" = 0.0 } }',
                 f'                    {{ type = builtin name = preamp label = linear control = {{ "Mult" = {mult:.6f} "Add" = 0.0 }} }}',
                 f'                    {{ type = builtin name = preampR label = linear control = {{ "Mult" = {mult:.6f} "Add" = 0.0 }} }}',
             ]
@@ -469,8 +473,12 @@ def generate_pipewire_eq_conf(cfg: EqualizerConfig, target_sink: str = "") -> st
                 '                    { output = "st_outR:Out" input = "surround_blendR:In 1" }',
                 '                    { output = "surround_lpR:Out" input = "surround_blendR:In 2" }',
                 '                    { output = "surround_delL:Out" input = "surround_blendR:In 3" }',
-                '                    { output = "surround_blendL:Out" input = "preamp:In" }',
-                '                    { output = "surround_blendR:Out" input = "preampR:In" }',
+                '                    { output = "surround_blendL:Out" input = "surround_elevChestL:In" }',
+                '                    { output = "surround_blendR:Out" input = "surround_elevChestR:In" }',
+                '                    { output = "surround_elevChestL:Out" input = "surround_elevAirL:In" }',
+                '                    { output = "surround_elevChestR:Out" input = "surround_elevAirR:In" }',
+                '                    { output = "surround_elevAirL:Out" input = "preamp:In" }',
+                '                    { output = "surround_elevAirR:Out" input = "preampR:In" }',
                 '                    { output = "preamp:Out" input = "b1:In" }',
                 '                    { output = "preampR:Out" input = "b1R:In" }',
             ]
@@ -569,7 +577,7 @@ def _node_has_stereo_graph(obj: dict | None) -> bool:
     for entry in props_list:
         if isinstance(entry, dict):
             params = entry.get("params") or []
-            if "surround_hpL:Freq" in params:
+            if "surround_elevAirL:Gain" in params:
                 return True
     return False
 
@@ -625,6 +633,10 @@ def apply_eq_live_params(cfg: EqualizerConfig) -> bool:
         f'"surround_blendR:Gain 1" {sr["direct_gain"]:.4f}',
         f'"surround_blendR:Gain 2" {g2_r:.4f}',
         f'"surround_blendR:Gain 3" {g3_r:.4f}',
+        '"surround_elevChestL:Gain" 0.00',
+        '"surround_elevChestR:Gain" 0.00',
+        '"surround_elevAirL:Gain" 0.00',
+        '"surround_elevAirR:Gain" 0.00',
         f'"preamp:Mult" {mult:.6f}',
         f'"preampR:Mult" {mult:.6f}',
     ]
@@ -675,6 +687,11 @@ def set_surround_orbit_3d(nid: int, angle_deg: float, intensity: float = 0.5) ->
     cross_l = -amp * (0.35 + 0.25 * left_right) * rear_amt
     cross_r = amp * (0.35 - 0.25 * left_right) * rear_amt
 
+    # Up/Down elevation pinna + torso spectral cues (Gain only, fixed Freq/Q -> zero pops)
+    elev_wave = math.sin(theta * 0.5 + 0.7)
+    air_db = (-0.35 + 4.15 * elev_wave) * k     # +3.8 dB overhead, -4.5 dB below
+    chest_db = (0.30 - 2.10 * elev_wave) * k    # -1.8 dB overhead, +2.4 dB below
+
     tokens = [
         f'"surround_blendL:Gain 1" {direct_l:.4f}',
         f'"surround_blendL:Gain 2" {wrap_l:.4f}',
@@ -682,6 +699,10 @@ def set_surround_orbit_3d(nid: int, angle_deg: float, intensity: float = 0.5) ->
         f'"surround_blendR:Gain 1" {direct_r:.4f}',
         f'"surround_blendR:Gain 2" {wrap_r:.4f}',
         f'"surround_blendR:Gain 3" {cross_r:.4f}',
+        f'"surround_elevChestL:Gain" {chest_db:.2f}',
+        f'"surround_elevChestR:Gain" {chest_db:.2f}',
+        f'"surround_elevAirL:Gain" {air_db:.2f}',
+        f'"surround_elevAirR:Gain" {air_db:.2f}',
     ]
     pod = "{ params = [ " + " ".join(tokens) + " ] }"
     rc, _, _ = _run(["pw-cli", "s", str(nid), "Props", pod], timeout=1.5)
