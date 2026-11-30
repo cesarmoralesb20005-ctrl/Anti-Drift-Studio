@@ -39,11 +39,11 @@ class AntiDriftConfig:
 
     center_lx: int = 0
     center_ly: int = 0
-    dz_l: float = 0.12
+    dz_l: float = 0.06
     center_rx: int = 0
     center_ry: int = 0
-    dz_r: float = 0.12
-    dz_mode: str = "axial"  # "axial" | "radial" | "hybrid"
+    dz_r: float = 0.06
+    dz_mode: str = "radial"  # "axial" | "radial" | "hybrid"
     outer_comp_l: float = 0.0
     outer_comp_r: float = 0.0
     low_latency: bool = False

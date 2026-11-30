@@ -176,8 +176,9 @@ typedef struct {
 
 static void init_default_config(Config *cfg) {
     memset(cfg, 0, sizeof(*cfg));
-    cfg->dz_l = 0.12;
-    cfg->dz_r = 0.12;
+    cfg->dz_l = 0.06;
+    cfg->dz_r = 0.06;
+    cfg->dz_mode = 1; /* radial */
     cfg->response_curve = 1.0;
     cfg->rumble_gain = 100;
     cfg->multi_controller = 1;
@@ -1172,6 +1173,7 @@ static int apply_nintendo_swap(int code, int swap_nintendo) {
 }
 
 static int setup_uinput(int low_latency, int enable_ff, const char *virtual_name, const char *ev_name) {
+    (void)low_latency;
     int ufd = open("/dev/uinput", O_RDWR | O_NONBLOCK);
     if (ufd < 0) {
         perror("open /dev/uinput");
@@ -1202,7 +1204,7 @@ static int setup_uinput(int low_latency, int enable_ff, const char *virtual_name
         } else {
             abs_setup.absinfo.minimum = -32768;
             abs_setup.absinfo.maximum = 32767;
-            abs_setup.absinfo.fuzz = low_latency ? 0 : 16;
+            abs_setup.absinfo.fuzz = 0;
             abs_setup.absinfo.flat = 0;
         }
         ioctl(ufd, UI_ABS_SETUP, &abs_setup);
