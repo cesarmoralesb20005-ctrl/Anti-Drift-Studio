@@ -295,6 +295,7 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH) -> AntiDriftConfig:
         return cfg
 
     has_dz_v2 = False
+    has_ll_v2 = False
     for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#") or "=" not in line:
@@ -304,9 +305,14 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH) -> AntiDriftConfig:
         if k == "dz_mode_v2":
             has_dz_v2 = True
             continue
+        if k == "low_latency_v2":
+            has_ll_v2 = True
+            continue
         _apply_kv_to_config(cfg, k, val_str.strip())
     if not has_dz_v2 and cfg.dz_mode == "axial":
         cfg.dz_mode = "radial"
+    if not has_ll_v2:
+        cfg.low_latency = False
     return cfg.clamped()
 
 
@@ -324,6 +330,7 @@ def _format_config_lines(cfg: AntiDriftConfig, include_global_routing: bool = Tr
         f"outer_comp_l = {clean.outer_comp_l:.2f}",
         f"outer_comp_r = {clean.outer_comp_r:.2f}",
         f"low_latency = {1 if clean.low_latency else 0}",
+        "low_latency_v2 = 1",
         f"response_curve = {clean.response_curve:.2f}",
         f"hair_trigger = {1 if clean.hair_trigger else 0}",
         f"debounce_ms = {clean.debounce_ms}",
@@ -412,15 +419,21 @@ def load_device_config(
     if not sec:
         return base.clamped()
     has_dz_v2 = False
+    has_ll_v2 = False
     for k, v in sec.items():
         if k == "label":
             continue
         if k == "dz_mode_v2":
             has_dz_v2 = True
             continue
+        if k == "low_latency_v2":
+            has_ll_v2 = True
+            continue
         _apply_kv_to_config(base, k, v)
     if not has_dz_v2 and base.dz_mode == "axial":
         base.dz_mode = "radial"
+    if not has_ll_v2:
+        base.low_latency = False
     return base.clamped()
 
 
