@@ -294,12 +294,19 @@ def load_config(path: Path = DEFAULT_CONFIG_PATH) -> AntiDriftConfig:
     if not path.exists():
         return cfg
 
+    has_dz_v2 = False
     for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, val_str = line.split("=", 1)
-        _apply_kv_to_config(cfg, key.strip(), val_str.strip())
+        k = key.strip()
+        if k == "dz_mode_v2":
+            has_dz_v2 = True
+            continue
+        _apply_kv_to_config(cfg, k, val_str.strip())
+    if not has_dz_v2 and cfg.dz_mode == "axial":
+        cfg.dz_mode = "radial"
     return cfg.clamped()
 
 
@@ -313,6 +320,7 @@ def _format_config_lines(cfg: AntiDriftConfig, include_global_routing: bool = Tr
         f"center_ry = {clean.center_ry}",
         f"dz_r = {clean.dz_r:.2f}",
         f"dz_mode = {clean.dz_mode}",
+        "dz_mode_v2 = 1",
         f"outer_comp_l = {clean.outer_comp_l:.2f}",
         f"outer_comp_r = {clean.outer_comp_r:.2f}",
         f"low_latency = {1 if clean.low_latency else 0}",
@@ -403,10 +411,16 @@ def load_device_config(
     sec = sections.get(stable_id)
     if not sec:
         return base.clamped()
+    has_dz_v2 = False
     for k, v in sec.items():
         if k == "label":
             continue
+        if k == "dz_mode_v2":
+            has_dz_v2 = True
+            continue
         _apply_kv_to_config(base, k, v)
+    if not has_dz_v2 and base.dz_mode == "axial":
+        base.dz_mode = "radial"
     return base.clamped()
 
 

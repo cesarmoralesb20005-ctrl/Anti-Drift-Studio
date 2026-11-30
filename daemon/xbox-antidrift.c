@@ -330,6 +330,7 @@ static Config load_global_config(void) {
     if (!f) return cfg;
 
     char line[384];
+    int has_dz_v2 = 0;
     while (fgets(line, sizeof(line), f)) {
         trim_ws(line);
         if (line[0] == '#' || line[0] == '\0') continue;
@@ -340,9 +341,13 @@ static Config load_global_config(void) {
         char *val = eq + 1;
         trim_ws(key);
         trim_ws(val);
-        if (key[0]) apply_kv_to_config(&cfg, key, val);
+        if (strcmp(key, "dz_mode_v2") == 0) has_dz_v2 = 1;
+        else if (key[0]) apply_kv_to_config(&cfg, key, val);
     }
     fclose(f);
+    if (!has_dz_v2 && cfg.dz_mode == 0) {
+        cfg.dz_mode = 1;
+    }
     return cfg;
 }
 
@@ -359,6 +364,7 @@ static Config load_device_config(const Config *global_cfg, const char *stable_id
 
     char line[384];
     int in_section = 0;
+    int has_dz_v2 = 0;
     while (fgets(line, sizeof(line), f)) {
         trim_ws(line);
         if (line[0] == '#' || line[0] == '\0') continue;
@@ -385,9 +391,13 @@ static Config load_device_config(const Config *global_cfg, const char *stable_id
         char *val = eq + 1;
         trim_ws(key);
         trim_ws(val);
-        if (key[0]) apply_kv_to_config(&cfg, key, val);
+        if (strcmp(key, "dz_mode_v2") == 0) has_dz_v2 = 1;
+        else if (key[0]) apply_kv_to_config(&cfg, key, val);
     }
     fclose(f);
+    if (!has_dz_v2 && cfg.dz_mode == 0) {
+        cfg.dz_mode = 1;
+    }
     return cfg;
 }
 
