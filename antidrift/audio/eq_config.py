@@ -70,6 +70,11 @@ EQ_PRESETS: dict[str, dict[str, object]] = {
         "bands": [-2.0, -1.5, -2.5, -2.0, -0.5, 1.5, 4.0, 5.5, 4.5, 2.0],
         "desc": "Limpia graves retumbantes y realza pasos, recargas y detalle espacial.",
     },
+    "Motores / Racing": {
+        "preamp_db": 0.0,
+        "bands": [4.0, 5.5, 4.0, 2.5, 0.5, 2.0, 4.0, 4.5, 2.5, -1.5],
+        "desc": "Realza el rugido grave del escape, medios del motor y silbido del turbo.",
+    },
     "Graves Potentes": {
         "preamp_db": 0.0,
         "bands": [6.5, 5.5, 3.5, 1.5, 0.0, 0.0, 0.5, 1.0, 1.5, 1.5],
@@ -132,6 +137,10 @@ class EqualizerConfig:
     previous_default_sink: str = ""
     stereo_enabled: bool = False
     stereo_width: float = 0.5
+    surround_enabled: bool = False
+    surround_intensity: float = 0.5
+    surround_mode: str = "beat"   # "beat" | "static_vocals"
+    surround_speed: float = 1.0   # 0.2 .. 2.5x
 
     def copy(self) -> EqualizerConfig:
         return replace(
@@ -167,6 +176,14 @@ class EqualizerConfig:
             previous_default_sink=str(self.previous_default_sink or "").strip(),
             stereo_enabled=bool(self.stereo_enabled),
             stereo_width=round(max(0.0, min(1.0, float(self.stereo_width))), 2),
+            surround_enabled=bool(self.surround_enabled),
+            surround_intensity=round(max(0.0, min(1.0, float(self.surround_intensity))), 2),
+            surround_mode=(
+                self.surround_mode
+                if self.surround_mode in ("beat", "static_vocals")
+                else "beat"
+            ),
+            surround_speed=round(max(0.2, min(2.5, float(self.surround_speed))), 2),
         )
 
 
@@ -198,13 +215,46 @@ def compute_stereo_dsp_params(
     exc_boost = w_clamped * 10.0
     return {
         "side_gain": round(side_w, 4),
-        "haas_gain": round(side_w * w_clamped * 0.65, 4),
+        "haas_gain": round(side_w * w_clamped, 4),
         "raw_side_gain": 0.0,
         "haas_delay_ms": delay_ms,
         "haas_delay_s": round(delay_ms / 1000.0, 4),
         "exciter_4k_db": round(exc_boost * 0.4, 2),
         "exciter_8k_db": round(exc_boost * 0.7, 2),
         "exciter_16k_db": round(exc_boost, 2),
+    }
+
+
+def compute_surround_dsp_params(
+    enabled: bool, intensity: float = 0.5, bypass: bool = False
+) -> dict[str, float]:
+    """Compute SOFA HRTF 3D surround parameters keeping <180Hz bass 100% intact."""
+    if not enabled or bypass:
+        return {
+            "bass_gain": 1.0,
+            "direct_gain": 1.0,
+            "sofa_gain": 0.0,
+            "sofa_cross_gain": 0.0,
+            "tame_db": 0.0,
+            "wrap_gain": 0.0,
+            "wrap_gain_r": 0.0,
+            "cross_gain": 0.0,
+            "cross_gain_r": 0.0,
+        }
+    k = max(0.0, min(1.0, float(intensity)))
+    wrap = round(0.38 + 0.54 * k, 4)
+    cross = round(-(0.24 + 0.34 * k), 4)
+    sofa_g = round(0.24 + 0.30 * k, 4)
+    return {
+        "bass_gain": 1.0,
+        "direct_gain": round(1.0 - 0.18 * k, 4),
+        "sofa_gain": sofa_g,
+        "sofa_cross_gain": round(sofa_g * 0.55, 4),
+        "tame_db": 0.0,
+        "wrap_gain": wrap,
+        "wrap_gain_r": -wrap,
+        "cross_gain": cross,
+        "cross_gain_r": -cross,
     }
 
 
@@ -322,6 +372,10 @@ def load_eq_config(path: Path | None = None) -> EqualizerConfig:
             previous_default_sink=str(data.get("previous_default_sink", "")),
             stereo_enabled=bool(data.get("stereo_enabled", False)),
             stereo_width=float(data.get("stereo_width", 0.5)),
+            surround_enabled=bool(data.get("surround_enabled", False)),
+            surround_intensity=float(data.get("surround_intensity", 0.5)),
+            surround_mode=str(data.get("surround_mode", "beat")),
+            surround_speed=float(data.get("surround_speed", 1.0)),
         )
         return cfg.clamped()
     except (OSError, ValueError, TypeError):

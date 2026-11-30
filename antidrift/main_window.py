@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+import time
 
 from PySide6.QtCore import QByteArray, QPointF, QRectF, QThread, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QIcon, QPainter, QPen, QPixmap
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
     QSlider,
     QSpinBox,
     QSplitter,
+    QStackedWidget,
     QStatusBar,
     QSystemTrayIcon,
     QTabWidget,
@@ -41,6 +43,7 @@ from .audio.eq_tab import EqTabWidget
 from .clips.clips_tab import ClipsTabWidget
 from .clips.desktop_notifier import DesktopClipNotifier
 from .config import (
+    AXIS_MAX,
     DEFAULT_CONFIG_PATH,
     DEFAULT_VIRTUAL_NAME,
     AntiDriftConfig,
@@ -50,11 +53,30 @@ from .config import (
     save_config,
     save_device_config,
 )
-from .deps import DependencyReport, check_dependencies, install_missing_dependencies
+from .deps import (
+    DependencyReport,
+    OptionalDepStatus,
+    check_dependencies,
+    check_optional_dependencies,
+    install_missing_dependencies,
+    install_optional_dependency,
+)
+from .clips.sound_fx import (
+    SOUND_PROFILES,
+    play_battery_charging_chime,
+    play_battery_full_chime,
+    play_battery_low_chime,
+    play_battery_unplugged_chime,
+    play_controller_connected_chime,
+    play_controller_disconnected_chime,
+    set_sound_profile,
+)
+from .mangohud.mh_tab import MangoHudTabWidget
 from .evdev_reader import (
     ControllerReaderThread,
     ControllerState,
     list_physical_controllers,
+    list_sim_aux_devices,
 )
 from .macros import short_extra_badge
 from .profiles import (
@@ -89,319 +111,426 @@ from .widgets.fit_scroll import B7_MARK_SVG, B7MarkWidget, FitWidthScrollArea, G
 from .widgets.macros_tab import MacrosTabWidget
 from .widgets.stick_plot_widget import StickPlotWidget
 
-APP_STYLESHEET = """
-QMainWindow, QDialog {
-    background-color: #090B0E;
-    color: #F8FAFC;
+UI_THEME_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("solid_dark", "Oscuro Sólido (Antigravity)"),
+    ("graphite_orange", "Grafito Industrial (Naranja)"),
+    ("nord_slate", "Nord Polar"),
+    ("crimson_oled", "Negro OLED (Carmesí)"),
+    ("esmeralda", "Esmeralda Clásico"),
+)
+
+UI_THEMES: dict[str, dict[str, str]] = {
+    "solid_dark": {
+        "win_bg": "#0B0B0C",
+        "card_bg": "#131315",
+        "header_bg": "#101012",
+        "inset_bg": "#080809",
+        "btn_bg": "#1A1A1D",
+        "btn_hover": "#242428",
+        "border": "#252528",
+        "border_hover": "#3A3A3F",
+        "text": "#EDEDEF",
+        "muted": "#9A9AA0",
+        "accent": "#3B82F6",
+        "accent_hover": "#2563EB",
+        "accent_bright": "#60A5FA",
+        "accent_dim_bg": "#1D1D21",
+        "accent_dim_fg": "#F4F4F5",
+        "status_bg": "#080809",
+    },
+    "graphite_orange": {
+        "win_bg": "#141416",
+        "card_bg": "#1C1C20",
+        "header_bg": "#18181B",
+        "inset_bg": "#111113",
+        "btn_bg": "#232328",
+        "btn_hover": "#2D2D34",
+        "border": "#2D2D34",
+        "border_hover": "#42424D",
+        "text": "#F4F4F5",
+        "muted": "#A1A1AA",
+        "accent": "#EA580C",
+        "accent_hover": "#C2410C",
+        "accent_bright": "#FB923C",
+        "accent_dim_bg": "#2B1810",
+        "accent_dim_fg": "#FDBA74",
+        "status_bg": "#111113",
+    },
+    "nord_slate": {
+        "win_bg": "#242933",
+        "card_bg": "#2E3440",
+        "header_bg": "#292E39",
+        "inset_bg": "#1E222A",
+        "btn_bg": "#363D4B",
+        "btn_hover": "#434C5E",
+        "border": "#3B4252",
+        "border_hover": "#4C566A",
+        "text": "#ECEFF4",
+        "muted": "#9AA5B8",
+        "accent": "#5E81AC",
+        "accent_hover": "#4C6A92",
+        "accent_bright": "#88C0D0",
+        "accent_dim_bg": "#2A3646",
+        "accent_dim_fg": "#88C0D0",
+        "status_bg": "#1E222A",
+    },
+    "crimson_oled": {
+        "win_bg": "#09090B",
+        "card_bg": "#121216",
+        "header_bg": "#0E0E12",
+        "inset_bg": "#070709",
+        "btn_bg": "#18181E",
+        "btn_hover": "#22222A",
+        "border": "#27272A",
+        "border_hover": "#3F3F46",
+        "text": "#FAFAFA",
+        "muted": "#A1A1AA",
+        "accent": "#E11D48",
+        "accent_hover": "#BE123C",
+        "accent_bright": "#FB7185",
+        "accent_dim_bg": "#2C1019",
+        "accent_dim_fg": "#FDA4AF",
+        "status_bg": "#070709",
+    },
+    "esmeralda": {
+        "win_bg": "#090B0E",
+        "card_bg": "#0F1318",
+        "header_bg": "#0C1014",
+        "inset_bg": "#07090C",
+        "btn_bg": "#141920",
+        "btn_hover": "#1B222C",
+        "border": "#1E2630",
+        "border_hover": "#3B495B",
+        "text": "#F8FAFC",
+        "muted": "#94A3B8",
+        "accent": "#059669",
+        "accent_hover": "#047857",
+        "accent_bright": "#10B981",
+        "accent_dim_bg": "#0B261E",
+        "accent_dim_fg": "#34D399",
+        "status_bg": "#080A0D",
+    },
+}
+
+
+def build_app_stylesheet(theme_id: str = "solid_dark") -> str:
+    """Build full QSS stylesheet from the selected theme palette."""
+    t = UI_THEMES.get((theme_id or "").strip().lower(), UI_THEMES["solid_dark"])
+    return f"""
+QMainWindow, QDialog {{
+    background-color: {t['win_bg']};
+    color: {t['text']};
     font-family: "Inter", "Noto Sans", "Segoe UI", sans-serif;
     font-size: 13px;
-}
-QWidget#PageCanvas {
+}}
+QWidget#PageCanvas {{
     background-color: transparent;
-}
-QLabel, QCheckBox {
+}}
+QLabel, QCheckBox {{
     background-color: transparent;
-    color: #E2E8F0;
-}
-QCheckBox::indicator {
+    color: {t['text']};
+}}
+QCheckBox::indicator {{
     width: 15px;
     height: 15px;
     border-radius: 3px;
-    border: 1px solid #334155;
-    background-color: #07090C;
-}
-QCheckBox::indicator:checked {
-    background-color: #059669;
-    border-color: #10B981;
-}
-QScrollArea, QScrollArea > QWidget > QWidget {
+    border: 1px solid {t['border_hover']};
+    background-color: {t['inset_bg']};
+}}
+QCheckBox::indicator:checked {{
+    background-color: {t['accent']};
+    border-color: {t['accent_bright']};
+}}
+QScrollArea, QScrollArea > QWidget > QWidget {{
     background-color: transparent;
-}
-QScrollBar:vertical {
-    background: #07090C;
+}}
+QScrollBar:vertical {{
+    background: {t['inset_bg']};
     width: 7px;
     border-radius: 3px;
-}
-QScrollBar::handle:vertical {
-    background: #1E293B;
+}}
+QScrollBar::handle:vertical {{
+    background: {t['border']};
     border-radius: 3px;
     min-height: 24px;
-}
-QScrollBar::handle:vertical:hover {
-    background: #059669;
-}
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+}}
+QScrollBar::handle:vertical:hover {{
+    background: {t['accent']};
+}}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
     height: 0px;
-}
-QFrame#Card {
-    background-color: #0F1318;
-    border: 1px solid #1E2630;
+}}
+QFrame#Card {{
+    background-color: {t['card_bg']};
+    border: 1px solid {t['border']};
     border-radius: 8px;
-}
-QFrame#HeaderBar {
-    background-color: #0C1014;
-    border: 1px solid #1E2630;
-    border-bottom: 2px solid #059669;
+}}
+QFrame#HeaderBar {{
+    background-color: {t['header_bg']};
+    border: 1px solid {t['border']};
     border-radius: 8px;
-}
-QLabel#Title {
+}}
+QLabel#Title {{
     font-size: 17px;
     font-weight: 800;
-    color: #F8FAFC;
+    color: {t['text']};
     letter-spacing: -0.3px;
-}
-QLabel#BrandTag {
+}}
+QLabel#BrandTag {{
     font-family: "JetBrains Mono", "Fira Code", monospace;
     font-size: 10px;
     font-weight: 700;
-    color: #10B981;
+    color: {t['accent_bright']};
     letter-spacing: 1.4px;
-}
-QLabel#Subtitle {
+}}
+QLabel#Subtitle {{
     font-size: 12px;
-    color: #94A3B8;
-}
-QLabel#SectionTitle {
+    color: {t['muted']};
+}}
+QLabel#SectionTitle {{
     font-size: 13.5px;
     font-weight: 700;
-    color: #F8FAFC;
-}
-QLabel#MutedNote {
+    color: {t['text']};
+}}
+QLabel#MutedNote {{
     font-size: 12px;
-    color: #94A3B8;
-}
-QLabel#PillOk {
-    background-color: #0B261E;
-    color: #34D399;
-    border: 1px solid #059669;
+    color: {t['muted']};
+}}
+QLabel#PillOk {{
+    background-color: {t['accent_dim_bg']};
+    color: {t['accent_dim_fg']};
+    border: 1px solid {t['accent']};
     border-radius: 6px;
     padding: 5px 11px;
     font-weight: 600;
     font-size: 12px;
-}
-QLabel#PillOff {
-    background-color: #11161C;
-    color: #94A3B8;
-    border: 1px solid #242E3A;
+}}
+QLabel#PillOff {{
+    background-color: {t['btn_bg']};
+    color: {t['muted']};
+    border: 1px solid {t['border']};
     border-radius: 6px;
     padding: 5px 11px;
     font-weight: 600;
     font-size: 12px;
-}
-QPushButton {
-    background-color: #141920;
-    color: #E2E8F0;
-    border: 1px solid #26313E;
+}}
+QPushButton {{
+    background-color: {t['btn_bg']};
+    color: {t['text']};
+    border: 1px solid {t['border']};
     border-radius: 6px;
     padding: 6px 12px;
     font-weight: 600;
-}
-QPushButton:hover {
-    background-color: #1B222C;
-    border-color: #3B495B;
-    color: #F8FAFC;
-}
-QPushButton:pressed {
-    background-color: #0D1116;
-}
-QPushButton:disabled {
-    color: #475569;
-    background-color: #0B0E12;
-    border-color: #182028;
-}
-QPushButton#PrimaryBtn {
-    background-color: #059669;
+}}
+QPushButton:hover {{
+    background-color: {t['btn_hover']};
+    border-color: {t['border_hover']};
     color: #FFFFFF;
-    border: 1px solid #10B981;
-}
-QPushButton#PrimaryBtn:hover {
-    background-color: #047857;
-}
-QPushButton#AccentBtn {
-    background-color: #0C261E;
-    color: #34D399;
-    border: 1px solid #059669;
-}
-QPushButton#AccentBtn:hover {
-    background-color: #059669;
+}}
+QPushButton:pressed {{
+    background-color: {t['inset_bg']};
+}}
+QPushButton:disabled {{
+    color: #52525B;
+    background-color: {t['inset_bg']};
+    border-color: {t['border']};
+}}
+QPushButton#PrimaryBtn {{
+    background-color: {t['accent']};
     color: #FFFFFF;
-}
-QPushButton#DangerBtn {
+    border: 1px solid {t['accent_bright']};
+}}
+QPushButton#PrimaryBtn:hover {{
+    background-color: {t['accent_hover']};
+}}
+QPushButton#AccentBtn {{
+    background-color: {t['accent_dim_bg']};
+    color: {t['accent_dim_fg']};
+    border: 1px solid {t['accent']};
+}}
+QPushButton#AccentBtn:hover {{
+    background-color: {t['accent']};
+    color: #FFFFFF;
+}}
+QPushButton#DangerBtn {{
     background-color: #2A1215;
     color: #FCA5A5;
     border: 1px solid #991B1B;
-}
-QPushButton#DangerBtn:hover {
+}}
+QPushButton#DangerBtn:hover {{
     background-color: #3B181C;
-}
-QPushButton#MiniPill {
+}}
+QPushButton#MiniPill {{
     padding: 4px 9px;
     font-size: 11.5px;
     border-radius: 5px;
-    background-color: #12171E;
-    border: 1px solid #222B36;
-}
-QPushButton#MiniPill:hover {
-    border-color: #059669;
-    color: #F8FAFC;
-}
-QPushButton:checked {
-    background-color: #059669;
-    border-color: #10B981;
+    background-color: {t['btn_bg']};
+    border: 1px solid {t['border']};
+}}
+QPushButton#MiniPill:hover {{
+    border-color: {t['accent']};
     color: #FFFFFF;
-}
-QPushButton#ProtectToggleOn {
-    background-color: #0B261E;
-    color: #34D399;
-    border: 1px solid #059669;
+}}
+QPushButton:checked, QPushButton#MiniPill:checked {{
+    background-color: {t['accent']};
+    border-color: {t['accent_bright']};
+    color: #FFFFFF;
+}}
+QPushButton#ProtectToggleOn {{
+    background-color: {t['accent_dim_bg']};
+    color: {t['accent_dim_fg']};
+    border: 1px solid {t['accent']};
     padding: 6px 14px;
-}
-QPushButton#ProtectToggleOn:hover {
-    background-color: #059669;
+}}
+QPushButton#ProtectToggleOn:hover {{
+    background-color: {t['accent']};
     color: #FFFFFF;
-}
-QPushButton#ProtectToggleOff {
+}}
+QPushButton#ProtectToggleOff {{
     background-color: #261B0D;
     color: #FBBF24;
     border: 1px solid #92400E;
     padding: 6px 14px;
-}
-QToolButton {
+}}
+QToolButton {{
     background: transparent;
     border: none;
-    color: #94A3B8;
+    color: {t['muted']};
     font-weight: 600;
     padding: 4px 2px;
-}
-QToolButton:hover {
-    color: #10B981;
-}
-QTabWidget::pane {
+}}
+QToolButton:hover {{
+    color: {t['accent_bright']};
+}}
+QTabWidget::pane {{
     border: none;
     background: transparent;
-}
-QTabBar::tab {
-    background-color: #0D1116;
-    color: #94A3B8;
-    border: 1px solid #1E2630;
+}}
+QTabBar::tab {{
+    background-color: {t['header_bg']};
+    color: {t['muted']};
+    border: 1px solid {t['border']};
     border-radius: 6px;
     padding: 7px 11px;
     margin-right: 4px;
     font-weight: 600;
-}
-QTabBar::tab:hover {
-    color: #F8FAFC;
-    border-color: #334155;
-}
-QTabBar::tab:selected {
-    background-color: #0B261E;
-    color: #34D399;
-    border: 1px solid #059669;
-}
-QSpinBox, QDoubleSpinBox, QComboBox, QLineEdit, QKeySequenceEdit, QKeySequenceEdit QLineEdit {
-    background-color: #07090C;
-    border: 1px solid #242E3A;
+}}
+QTabBar::tab:hover {{
+    color: {t['text']};
+    border-color: {t['border_hover']};
+}}
+QTabBar::tab:selected {{
+    background-color: {t['accent_dim_bg']};
+    color: {t['accent_dim_fg']};
+    border: 1px solid {t['accent']};
+}}
+QSpinBox, QDoubleSpinBox, QComboBox, QLineEdit, QKeySequenceEdit, QKeySequenceEdit QLineEdit {{
+    background-color: {t['inset_bg']};
+    border: 1px solid {t['border']};
     border-radius: 6px;
     padding: 5px 8px;
-    color: #F8FAFC;
-}
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QKeySequenceEdit:focus {
-    border-color: #059669;
-}
-QComboBox::drop-down {
+    color: {t['text']};
+}}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QKeySequenceEdit:focus {{
+    border-color: {t['accent']};
+}}
+QComboBox::drop-down {{
     border: none;
     width: 22px;
-}
-QComboBox QAbstractItemView, QListWidget, QMenu {
-    background-color: #0B0E12;
-    border: 1px solid #1E2630;
+}}
+QComboBox QAbstractItemView, QListWidget, QMenu {{
+    background-color: {t['card_bg']};
+    border: 1px solid {t['border']};
     border-radius: 6px;
-    color: #E2E8F0;
-    selection-background-color: #059669;
+    color: {t['text']};
+    selection-background-color: {t['accent']};
     selection-color: #FFFFFF;
     outline: none;
-}
-QListWidget::item {
+}}
+QListWidget::item {{
     padding: 5px 7px;
     border-radius: 4px;
-}
-QListWidget::item:selected {
-    background-color: #059669;
+}}
+QListWidget::item:selected {{
+    background-color: {t['accent']};
     color: #FFFFFF;
-}
-QMenu::item {
+}}
+QMenu::item {{
     padding: 6px 14px;
-}
-QMenu::item:selected {
-    background-color: #059669;
-}
-QSlider::groove:horizontal {
+}}
+QMenu::item:selected {{
+    background-color: {t['accent']};
+}}
+QSlider::groove:horizontal {{
     height: 5px;
-    background: #1E2630;
+    background: {t['border']};
     border-radius: 2px;
-}
-QSlider::handle:horizontal {
+}}
+QSlider::handle:horizontal {{
     background: #F8FAFC;
-    border: 2px solid #059669;
+    border: 2px solid {t['accent']};
     width: 14px;
     height: 14px;
     margin: -5px 0;
     border-radius: 7px;
-}
-QSlider::sub-page:horizontal {
-    background: #059669;
+}}
+QSlider::sub-page:horizontal {{
+    background: {t['accent']};
     border-radius: 2px;
-}
-QSlider::groove:vertical {
+}}
+QSlider::groove:vertical {{
     width: 5px;
-    background: #1E2630;
+    background: {t['border']};
     border-radius: 2px;
-}
-QSlider::handle:vertical {
+}}
+QSlider::handle:vertical {{
     background: #F8FAFC;
-    border: 2px solid #059669;
+    border: 2px solid {t['accent']};
     width: 14px;
     height: 12px;
     margin: 0 -5px;
     border-radius: 6px;
-}
-QSlider::add-page:vertical {
-    background: #059669;
+}}
+QSlider::add-page:vertical {{
+    background: {t['accent']};
     border-radius: 2px;
-}
-QSlider::sub-page:vertical {
-    background: #1E2630;
+}}
+QSlider::sub-page:vertical {{
+    background: {t['border']};
     border-radius: 2px;
-}
-QProgressBar {
-    background-color: #07090C;
-    border: 1px solid #1E2630;
+}}
+QProgressBar {{
+    background-color: {t['inset_bg']};
+    border: 1px solid {t['border']};
     border-radius: 5px;
     text-align: center;
     height: 15px;
     font-size: 11px;
-    color: #CBD5E1;
-}
-QProgressBar::chunk {
-    background-color: #059669;
+    color: {t['text']};
+}}
+QProgressBar::chunk {{
+    background-color: {t['accent']};
     border-radius: 4px;
-}
-QPlainTextEdit {
-    background-color: #07090C;
-    border: 1px solid #1E2630;
+}}
+QPlainTextEdit {{
+    background-color: {t['inset_bg']};
+    border: 1px solid {t['border']};
     border-radius: 6px;
-    color: #94A3B8;
+    color: {t['muted']};
     font-family: "JetBrains Mono", "Fira Code", monospace;
     font-size: 11px;
     padding: 8px;
-}
-QStatusBar {
-    background-color: #080A0D;
-    border-top: 1px solid #1E2630;
-    color: #94A3B8;
+}}
+QStatusBar {{
+    background-color: {t['status_bg']};
+    border-top: 1px solid {t['border']};
+    color: {t['muted']};
     font-size: 12px;
-}
+}}
 """
+
+
+APP_STYLESHEET = build_app_stylesheet("solid_dark")
 
 
 def _create_tray_icon() -> QIcon:
@@ -432,6 +561,19 @@ class _DepsInstallThread(QThread):
     def run(self) -> None:
         ok, msg = install_missing_dependencies(self.progress.emit)
         self.finished_install.emit(ok, msg)
+
+
+class _OptionalDepInstallThread(QThread):
+    progress = Signal(str)
+    finished_install = Signal(str, bool, str)
+
+    def __init__(self, dep_id: str, parent=None) -> None:
+        super().__init__(parent)
+        self._dep_id = dep_id
+
+    def run(self) -> None:
+        ok, msg = install_optional_dependency(self._dep_id, self.progress.emit)
+        self.finished_install.emit(self._dep_id, ok, msg)
 
 
 class _UpdateCheckThread(QThread):
@@ -486,7 +628,17 @@ class MainWindow(QMainWindow):
         self._focused_stable_id: str = ""
         self._connected_devs_cache = []
         self._profile_store: ProfileStore = load_profile_store()
+        self.setStyleSheet(build_app_stylesheet(self._profile_store.ui_theme))
+        set_sound_profile(self._profile_store.sound_profile)
         self._last_state = ControllerState()
+        self._bat_prev_device_id: str | None = None
+        self._bat_prev_charging: bool | None = None
+        self._bat_prev_level: int | None = None
+        self._bat_low_notified = False
+        self._bat_low_last_at: float = 0.0
+        self._bat_full_notified = False
+        self._conn_prev_connected: bool | None = None
+        self._conn_last_chime_at: float = 0.0
         self._syncing_widgets = False
         self._service_active = False
         self._force_quit = False
@@ -703,6 +855,7 @@ class MainWindow(QMainWindow):
             ("playstation", "PlayStation (DualSense / PS4)"),
             ("nintendo_pro", "Nintendo Switch Pro"),
             ("joycon", "Nintendo Joy-Con"),
+            ("wheel", "Volante Racing (T80 / Sim)"),
         ):
             act = fam_menu.addAction(fam_lbl)
             act.triggered.connect(lambda _=False, fk=fam_key: self._set_preview_family(fk))
@@ -754,9 +907,7 @@ class MainWindow(QMainWindow):
         self._vname_pill_btn.clicked.connect(self._on_quick_rename_virtual)
         c_lay.addWidget(self._vname_pill_btn)
 
-        self._active_buttons_label = QLabel(
-            "Pulsa botones o mueve las palancas para comprobar tu mando."
-        )
+        self._active_buttons_label = QLabel("Sin botones pulsados")
         self._active_buttons_label.setWordWrap(True)
         self._active_buttons_label.setAlignment(Qt.AlignCenter)
         self._active_buttons_label.setStyleSheet(
@@ -808,8 +959,7 @@ class MainWindow(QMainWindow):
         )
         self._auto_prof_chk.toggled.connect(self._on_toggle_auto_profile)
         pb_lay.addWidget(self._auto_prof_chk)
-
-        w_lay.addWidget(prof_bar)
+        self._prof_bar = prof_bar
 
         tabs = QTabWidget()
         tabs.addTab(self._build_drift_tab(), "Arreglar Drift")
@@ -826,18 +976,25 @@ class MainWindow(QMainWindow):
         self._eq_tab = EqTabWidget(start_background=self._start_reader)
         tabs.addTab(self._eq_tab, "Sonido y EQ")
         eq_idx = tabs.indexOf(self._eq_tab)
+        self._mangohud_tab = MangoHudTabWidget()
+        self._mangohud_tab.dependencies_changed.connect(self._refresh_optional_deps_ui)
+        tabs.addTab(self._mangohud_tab, "MangoHud (HUD)")
+        mh_idx = tabs.indexOf(self._mangohud_tab)
         tabs.addTab(self._build_settings_tab(), "Ajustes")
 
         def _on_tab_changed(idx: int) -> None:
-            prof_bar.setVisible(idx not in (clips_idx, eq_idx))
             if idx == eq_idx and self._start_reader:
                 self._eq_tab.refresh_audio_devices()
                 self._eq_tab.refresh_app_streams()
+            elif idx == mh_idx:
+                self._mangohud_tab.refresh_installation_status()
+                self._mangohud_tab.refresh_open_windows()
 
         tabs.currentChanged.connect(_on_tab_changed)
         self._main_tabs = tabs
         self._clips_tab_idx = clips_idx
         self._eq_tab_idx = eq_idx
+        self._mh_tab_idx = mh_idx
         w_lay.addWidget(tabs, 1)
         return wrapper
 
@@ -846,10 +1003,14 @@ class MainWindow(QMainWindow):
         outer = QVBoxLayout(tab)
         outer.setContentsMargins(0, 6, 0, 0)
         outer.setSpacing(10)
+        outer.addWidget(self._prof_bar)
 
         scroll = FitWidthScrollArea()
-        inner = QWidget()
-        lay = QVBoxLayout(inner)
+        self._mode_stack = QStackedWidget()
+
+        # ======================== PAGE 0: GAMEPAD UI ========================
+        self._gamepad_page = QWidget()
+        lay = QVBoxLayout(self._gamepad_page)
         lay.setContentsMargins(0, 0, 6, 0)
         lay.setSpacing(10)
 
@@ -863,13 +1024,12 @@ class MainWindow(QMainWindow):
         cal_row = QHBoxLayout()
         cal_text_col = QVBoxLayout()
         cal_text_col.setSpacing(2)
-        cal_title = QLabel("1. Centrar palancas automáticamente")
+        cal_title = QLabel("1. Centrar palancas")
         cal_title.setObjectName("SectionTitle")
-        self._cal_info = QLabel(
-            "Deja el mando quieto en la mesa sin tocar las palancas y pulsa Calibrar."
-        )
+        self._cal_info = QLabel("")
         self._cal_info.setWordWrap(True)
         self._cal_info.setObjectName("MutedNote")
+        self._cal_info.setVisible(False)
         cal_text_col.addWidget(cal_title)
         cal_text_col.addWidget(self._cal_info)
         cal_row.addLayout(cal_text_col, 1)
@@ -883,6 +1043,9 @@ class MainWindow(QMainWindow):
 
         self._btn_auto_cal = QPushButton("Calibrar ahora")
         self._btn_auto_cal.setObjectName("AccentBtn")
+        self._btn_auto_cal.setToolTip(
+            "Deja el mando quieto sin tocar las palancas y pulsa para centrarlo"
+        )
         self._btn_auto_cal.setMinimumHeight(36)
         self._btn_auto_cal.clicked.connect(self._on_start_auto_calibration)
         cal_row.addWidget(self._btn_auto_cal)
@@ -930,7 +1093,23 @@ class MainWindow(QMainWindow):
         sticks_row.addWidget(right_card, 1)
         lay.addLayout(sticks_row)
 
-        # Card 3: Latency, Response Curve, Hair-Trigger & Nintendo swap
+        # Card 3: Configurable Triggers (LT / RT limits, deadzones & response curves)
+        trig_hdr_row = QHBoxLayout()
+        trig_lbl = QLabel("3. Gatillos (LT / RT)")
+        trig_lbl.setObjectName("SectionTitle")
+        trig_lbl.setToolTip("Límite de recorrido y curva (ideal para frenar sin bloquear en carreras)")
+        trig_hdr_row.addWidget(trig_lbl)
+        trig_hdr_row.addStretch(1)
+        lay.addLayout(trig_hdr_row)
+
+        trig_row = QHBoxLayout()
+        trig_row.setSpacing(10)
+        self._trig_widgets: dict[str, dict[str, object]] = {}
+        trig_row.addWidget(self._create_trigger_card("LT", "Gatillo Izquierdo (LT / Freno)"), 1)
+        trig_row.addWidget(self._create_trigger_card("RT", "Gatillo Derecho (RT / Gas)"), 1)
+        lay.addLayout(trig_row)
+
+        # Card 4: Latency, Response Curve, Hair-Trigger & Nintendo swap
         lat_card = QFrame()
         lat_card.setObjectName("Card")
         lat_lay = QVBoxLayout(lat_card)
@@ -938,7 +1117,7 @@ class MainWindow(QMainWindow):
         lat_lay.setSpacing(7)
 
         lat_hdr = QHBoxLayout()
-        lat_title = QLabel("3. Baja latencia y extras")
+        lat_title = QLabel("4. Baja latencia y extras")
         lat_title.setObjectName("SectionTitle")
         lat_hdr.addWidget(lat_title)
         lat_hdr.addStretch(1)
@@ -1044,9 +1223,22 @@ class MainWindow(QMainWindow):
         adv_lay.addWidget(btn_cap_r, 5, 3)
 
         lay.addWidget(self._adv_card)
+
+        switch_wheel_row = QHBoxLayout()
+        switch_wheel_row.addStretch(1)
+        btn_force_wheel = QPushButton("¿Usas volante? Cambiar a interfaz de Volante Racing →")
+        btn_force_wheel.setObjectName("MiniPill")
+        btn_force_wheel.clicked.connect(lambda: self._on_wheel_mode_selected("wheel"))
+        switch_wheel_row.addWidget(btn_force_wheel)
+        lay.addLayout(switch_wheel_row)
         lay.addStretch(1)
 
-        scroll.setWidget(inner)
+        # ======================== PAGE 1: RACING WHEEL UI ========================
+        self._wheel_page = self._build_wheel_page()
+
+        self._mode_stack.addWidget(self._gamepad_page)
+        self._mode_stack.addWidget(self._wheel_page)
+        scroll.setWidget(self._mode_stack)
         outer.addWidget(scroll, 1)
 
         # Footer Save / Apply
@@ -1075,6 +1267,341 @@ class MainWindow(QMainWindow):
 
         outer.addWidget(footer)
         return tab
+
+    def _add_wheel_slider(
+        self,
+        grid: QGridLayout,
+        row: int,
+        label: str,
+        low: int,
+        high: int,
+        unit: str,
+        on_change,
+    ) -> tuple[QSlider, QLabel]:
+        grid.addWidget(QLabel(label), row, 0)
+        slider = QSlider(Qt.Horizontal)
+        slider.setRange(low, high)
+        val_lbl = QLabel(f"0{unit}")
+        val_lbl.setMinimumWidth(52)
+        val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        slider.valueChanged.connect(on_change)
+        grid.addWidget(slider, row, 1, 1, 2)
+        grid.addWidget(val_lbl, row, 3)
+        return slider, val_lbl
+
+    def _create_trigger_card(self, tag: str, title: str) -> QFrame:
+        card = QFrame()
+        card.setObjectName("Card")
+        tlay = QVBoxLayout(card)
+        tlay.setContentsMargins(12, 9, 12, 9)
+        tlay.setSpacing(6)
+
+        hdr = QHBoxLayout()
+        lbl = QLabel(title)
+        lbl.setObjectName("SectionTitle")
+        hdr.addWidget(lbl)
+        hdr.addStretch(1)
+        max_badge = QLabel("Tope: 100%")
+        max_badge.setStyleSheet("color: #10B981; font-weight: 700; font-size: 11.5px;")
+        hdr.addWidget(max_badge)
+        tlay.addLayout(hdr)
+
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(5)
+        for pct, plbl in ((100, "100%"), (75, "75%"), (50, "50%"), (35, "35%")):
+            b = QPushButton(plbl)
+            b.setObjectName("MiniPill")
+            b.clicked.connect(
+                lambda _=False, t=tag, p=pct: self._on_trigger_max_changed(t, p)
+            )
+            preset_row.addWidget(b)
+        preset_row.addStretch(1)
+        tlay.addLayout(preset_row)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(5)
+        max_sl, max_lbl = self._add_wheel_slider(
+            grid, 0, "Salida máxima:", 10, 100, "%",
+            lambda val, t=tag: self._on_trigger_max_changed(t, val),
+        )
+        dz_sl, dz_lbl = self._add_wheel_slider(
+            grid, 1, "Zona muerta:", 0, 35, "%",
+            lambda val, t=tag: self._on_trigger_dz_changed(t, val),
+        )
+        cur_sl, cur_lbl = self._add_wheel_slider(
+            grid, 2, "Curva progreso:", 40, 250, "",
+            lambda val, t=tag: self._on_trigger_curve_changed(t, val),
+        )
+        tlay.addLayout(grid)
+
+        self._trig_widgets[tag] = {
+            "badge": max_badge,
+            "max_slider": max_sl,
+            "max_label": max_lbl,
+            "dz_slider": dz_sl,
+            "dz_label": dz_lbl,
+            "curve_slider": cur_sl,
+            "curve_label": cur_lbl,
+        }
+        return card
+
+    def _build_wheel_page(self) -> QWidget:
+        page = QWidget()
+        w_root = QVBoxLayout(page)
+        w_root.setContentsMargins(0, 0, 6, 0)
+        w_root.setSpacing(10)
+
+        # Header Card: Detected Wheel & Quick Actions
+        hdr_card = QFrame()
+        hdr_card.setObjectName("Card")
+        hdr_lay = QHBoxLayout(hdr_card)
+        hdr_lay.setContentsMargins(14, 10, 14, 10)
+        hdr_lay.setSpacing(8)
+
+        hdr_text = QVBoxLayout()
+        hdr_text.setSpacing(2)
+        wt = QLabel("Modo Volante de Carreras (Sim Racing)")
+        wt.setObjectName("SectionTitle")
+        self._wheel_sub_lbl = QLabel(
+            "Interfaz adaptada exclusivamente para volante, pedales, palanca y freno de mano."
+        )
+        self._wheel_sub_lbl.setWordWrap(True)
+        self._wheel_sub_lbl.setObjectName("MutedNote")
+        hdr_text.addWidget(wt)
+        hdr_text.addWidget(self._wheel_sub_lbl)
+        hdr_lay.addLayout(hdr_text, 1)
+
+        self._btn_center_wheel = QPushButton("Centrar volante (0°)")
+        self._btn_center_wheel.setObjectName("AccentBtn")
+        self._btn_center_wheel.setMinimumHeight(34)
+        self._btn_center_wheel.clicked.connect(lambda: self._capture_raw_center("L"))
+        hdr_lay.addWidget(self._btn_center_wheel)
+
+        btn_back_pad = QPushButton("Usar interfaz Mando")
+        btn_back_pad.setObjectName("MiniPill")
+        btn_back_pad.clicked.connect(lambda: self._on_wheel_mode_selected("gamepad"))
+        hdr_lay.addWidget(btn_back_pad)
+        w_root.addWidget(hdr_card)
+
+        # Card 1: Steering Angle, Deadzone, Lock, Linearity & FFB
+        steer_card = QFrame()
+        steer_card.setObjectName("Card")
+        slay = QVBoxLayout(steer_card)
+        slay.setContentsMargins(14, 10, 14, 10)
+        slay.setSpacing(8)
+        st_lbl = QLabel("1. Dirección, giro y respuesta")
+        st_lbl.setObjectName("SectionTitle")
+        slay.addWidget(st_lbl)
+
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(6)
+        mode_row.addWidget(QLabel("Detección:"))
+        self._wheel_mode_btns: dict[str, QPushButton] = {}
+        for mode_id, mlabel in (
+            ("auto", "Auto"),
+            ("wheel", "Forzar Volante"),
+            ("gamepad", "Gamepad"),
+        ):
+            btn = QPushButton(mlabel)
+            btn.setObjectName("MiniPill")
+            btn.setCheckable(True)
+            btn.clicked.connect(
+                lambda _=False, mid=mode_id: self._on_wheel_mode_selected(mid)
+            )
+            self._wheel_mode_btns[mode_id] = btn
+            mode_row.addWidget(btn)
+        mode_row.addStretch(1)
+        self._wheel_low_lat_chk = QCheckBox("Baja latencia")
+        self._wheel_low_lat_chk.toggled.connect(self._on_low_latency_changed)
+        mode_row.addWidget(self._wheel_low_lat_chk)
+        slay.addLayout(mode_row)
+
+        rot_row = QHBoxLayout()
+        rot_row.setSpacing(5)
+        rot_row.addWidget(QLabel("Ángulo de giro:"))
+        self._wheel_rot_btns: dict[int, QPushButton] = {}
+        for deg, rlabel in (
+            (180, "180°"),
+            (240, "240° (T80)"),
+            (270, "270° GT"),
+            (540, "540° Rally"),
+            (900, "900° Sim"),
+            (1080, "1080°"),
+        ):
+            btn = QPushButton(rlabel)
+            btn.setObjectName("MiniPill")
+            btn.setCheckable(True)
+            btn.clicked.connect(
+                lambda _=False, d=deg: self._on_wheel_rot_selected(d)
+            )
+            self._wheel_rot_btns[deg] = btn
+            rot_row.addWidget(btn)
+        rot_row.addStretch(1)
+        slay.addLayout(rot_row)
+
+        sgrid = QGridLayout()
+        sgrid.setHorizontalSpacing(10)
+        sgrid.setVerticalSpacing(6)
+        self._wheel_steer_dz_slider, self._wheel_steer_dz_lbl = self._add_wheel_slider(
+            sgrid, 0, "Zona muerta central:", 0, 20, "%", self._on_wheel_steer_dz_changed
+        )
+        self._wheel_steer_sat_slider, self._wheel_steer_sat_lbl = self._add_wheel_slider(
+            sgrid, 1, "Tope de giro (Saturación):", 35, 100, "%", self._on_wheel_steer_sat_changed
+        )
+        self._wheel_lin_slider, self._wheel_lin_lbl = self._add_wheel_slider(
+            sgrid, 2, "Linealidad dirección:", 50, 150, "", self._on_wheel_lin_changed
+        )
+        self._wheel_rumble_slider, self._wheel_rumble_lbl = self._add_wheel_slider(
+            sgrid, 3, "Fuerza FFB / Vibración:", 0, 100, "%", self._on_rumble_changed
+        )
+        self._wheel_debounce_slider, self._wheel_debounce_lbl = self._add_wheel_slider(
+            sgrid, 4, "Anti-rebote levas/botones:", 0, 45, " ms", self._on_debounce_changed
+        )
+        slay.addLayout(sgrid)
+        w_root.addWidget(steer_card)
+
+        # Card 2: Pedals (Throttle, Brake, Clutch & Combined)
+        ped_card = QFrame()
+        ped_card.setObjectName("Card")
+        play = QVBoxLayout(ped_card)
+        play.setContentsMargins(14, 10, 14, 10)
+        play.setSpacing(7)
+        pt_lbl = QLabel("2. Pedales (Acelerador, Freno y Embrague)")
+        pt_lbl.setObjectName("SectionTitle")
+        play.addWidget(pt_lbl)
+
+        pgrid = QGridLayout()
+        pgrid.setHorizontalSpacing(10)
+        pgrid.setVerticalSpacing(6)
+        self._wheel_dz_gas_slider, self._wheel_dz_gas_lbl = self._add_wheel_slider(
+            pgrid, 0, "Zona muerta acelerador:", 0, 25, "%", self._on_wheel_dz_gas_changed
+        )
+        self._wheel_max_gas_slider, self._wheel_max_gas_lbl = self._add_wheel_slider(
+            pgrid, 1, "Alcance máx acelerador:", 50, 100, "%", self._on_wheel_max_gas_changed
+        )
+        self._wheel_dz_brake_slider, self._wheel_dz_brake_lbl = self._add_wheel_slider(
+            pgrid, 2, "Zona muerta freno:", 0, 25, "%", self._on_wheel_dz_brake_changed
+        )
+        self._wheel_max_brake_slider, self._wheel_max_brake_lbl = self._add_wheel_slider(
+            pgrid, 3, "Alcance máx freno:", 50, 100, "%", self._on_wheel_max_brake_changed
+        )
+        play.addLayout(pgrid)
+
+        chk_row = QHBoxLayout()
+        chk_row.setSpacing(12)
+        self._wheel_inv_gas_chk = QCheckBox("Invertir acelerador")
+        self._wheel_inv_gas_chk.toggled.connect(self._on_wheel_inv_gas_changed)
+        chk_row.addWidget(self._wheel_inv_gas_chk)
+
+        self._wheel_inv_brake_chk = QCheckBox("Invertir freno")
+        self._wheel_inv_brake_chk.toggled.connect(self._on_wheel_inv_brake_changed)
+        chk_row.addWidget(self._wheel_inv_brake_chk)
+
+        self._wheel_combo_chk = QCheckBox("Pedales combinados (1 eje)")
+        self._wheel_combo_chk.toggled.connect(self._on_wheel_combo_changed)
+        chk_row.addWidget(self._wheel_combo_chk)
+
+        chk_row.addWidget(QLabel("Embrague:"))
+        self._wheel_clutch_combo = QComboBox()
+        self._wheel_clutch_combo.addItem("Solo visual", "none")
+        self._wheel_clutch_combo.addItem("Embrague → Botón X", "x_btn")
+        self._wheel_clutch_combo.addItem("Embrague → Botón LB", "lb_btn")
+        self._wheel_clutch_combo.currentIndexChanged.connect(self._on_wheel_aux_combo_changed)
+        chk_row.addWidget(self._wheel_clutch_combo)
+        chk_row.addStretch(1)
+        play.addLayout(chk_row)
+        w_root.addWidget(ped_card)
+
+        # Card 3: Shifter (Paddles / Sequential / H-Shifter) & Handbrake
+        aux_card = QFrame()
+        aux_card.setObjectName("Card")
+        aux_lay = QVBoxLayout(aux_card)
+        aux_lay.setContentsMargins(14, 10, 14, 10)
+        aux_lay.setSpacing(8)
+
+        aux_hdr = QHBoxLayout()
+        at_lbl = QLabel("3. Palanca de cambios (Shifter) y Freno de mano")
+        at_lbl.setObjectName("SectionTitle")
+        aux_hdr.addWidget(at_lbl)
+        aux_hdr.addStretch(1)
+        btn_scan_aux = QPushButton("↻ Detectar USB Shifter/Freno")
+        btn_scan_aux.setObjectName("MiniPill")
+        btn_scan_aux.clicked.connect(self._refresh_sim_aux_devices)
+        aux_hdr.addWidget(btn_scan_aux)
+        aux_lay.addLayout(aux_hdr)
+
+        sh_row = QHBoxLayout()
+        sh_row.setSpacing(6)
+        sh_row.addWidget(QLabel("Tipo de caja:"))
+        self._wheel_shifter_btns: dict[str, QPushButton] = {}
+        for sm_id, sm_lbl in (
+            ("paddles", "Levas"),
+            ("sequential", "Secuencial"),
+            ("h_shifter", "H-Shifter → LB/RB"),
+            ("none", "Nativo en juego"),
+        ):
+            b = QPushButton(sm_lbl)
+            b.setObjectName("MiniPill")
+            b.setCheckable(True)
+            b.clicked.connect(
+                lambda _=False, sid=sm_id: self._on_shifter_mode_selected(sid)
+            )
+            self._wheel_shifter_btns[sm_id] = b
+            sh_row.addWidget(b)
+        sh_row.addStretch(1)
+        aux_lay.addLayout(sh_row)
+
+        sh_dev_row = QHBoxLayout()
+        sh_dev_row.setSpacing(8)
+        sh_dev_row.addWidget(QLabel("Shifter USB:"))
+        self._wheel_shifter_combo = QComboBox()
+        self._wheel_shifter_combo.currentIndexChanged.connect(self._on_wheel_aux_combo_changed)
+        sh_dev_row.addWidget(self._wheel_shifter_combo, 1)
+        sh_dev_row.addWidget(QLabel("Bajar:"))
+        self._wheel_down_btn_combo = QComboBox()
+        self._wheel_up_btn_combo = QComboBox()
+        for bname in ("LB", "RB", "X", "B", "A", "Y", "VIEW", "MENU"):
+            self._wheel_down_btn_combo.addItem(bname, bname)
+            self._wheel_up_btn_combo.addItem(bname, bname)
+        self._wheel_down_btn_combo.currentIndexChanged.connect(self._on_wheel_aux_combo_changed)
+        self._wheel_up_btn_combo.currentIndexChanged.connect(self._on_wheel_aux_combo_changed)
+        sh_dev_row.addWidget(self._wheel_down_btn_combo)
+        sh_dev_row.addWidget(QLabel("Subir:"))
+        sh_dev_row.addWidget(self._wheel_up_btn_combo)
+        aux_lay.addLayout(sh_dev_row)
+
+        hb_row = QHBoxLayout()
+        hb_row.setSpacing(8)
+        self._wheel_hb_chk = QCheckBox("Habilitar freno de mano")
+        self._wheel_hb_chk.toggled.connect(self._on_wheel_hb_toggled)
+        hb_row.addWidget(self._wheel_hb_chk)
+        self._wheel_hb_combo = QComboBox()
+        self._wheel_hb_combo.currentIndexChanged.connect(self._on_wheel_aux_combo_changed)
+        hb_row.addWidget(self._wheel_hb_combo, 1)
+        hb_row.addWidget(QLabel("Acción:"))
+        self._wheel_hb_target_combo = QComboBox()
+        for tname in ("A", "B", "X", "Y"):
+            self._wheel_hb_target_combo.addItem(f"Botón {tname}", tname)
+        self._wheel_hb_target_combo.currentIndexChanged.connect(self._on_wheel_aux_combo_changed)
+        hb_row.addWidget(self._wheel_hb_target_combo)
+        self._wheel_hb_inv_chk = QCheckBox("Invertir")
+        self._wheel_hb_inv_chk.toggled.connect(self._on_wheel_hb_inv_toggled)
+        hb_row.addWidget(self._wheel_hb_inv_chk)
+        aux_lay.addLayout(hb_row)
+
+        hb_grid = QGridLayout()
+        hb_grid.setHorizontalSpacing(10)
+        self._wheel_hb_dz_slider, self._wheel_hb_dz_lbl = self._add_wheel_slider(
+            hb_grid, 0, "Umbral activación freno de mano:", 5, 85, "%",
+            self._on_wheel_hb_dz_changed,
+        )
+        aux_lay.addLayout(hb_grid)
+
+        w_root.addWidget(aux_card)
+        w_root.addStretch(1)
+        self._refresh_sim_aux_devices()
+        return page
 
     def _create_simple_stick_card(
         self, title: str, tag: str
@@ -1253,6 +1780,55 @@ class MainWindow(QMainWindow):
         self._tray_chk.setChecked(self._profile_store.minimize_to_tray)
         self._tray_chk.toggled.connect(self._on_toggle_minimize_to_tray)
         d_lay.addWidget(self._tray_chk)
+
+        theme_row = QHBoxLayout()
+        theme_row.addWidget(QLabel("Tema visual:"))
+        self._theme_combo = QComboBox()
+        for tid, label in UI_THEME_OPTIONS:
+            self._theme_combo.addItem(label, tid)
+        t_idx = self._theme_combo.findData(self._profile_store.ui_theme)
+        if t_idx >= 0:
+            self._theme_combo.setCurrentIndex(t_idx)
+        self._theme_combo.currentIndexChanged.connect(self._on_theme_changed)
+        theme_row.addWidget(self._theme_combo, 1)
+        d_lay.addLayout(theme_row)
+
+        sfx_row = QHBoxLayout()
+        sfx_row.addWidget(QLabel("Perfil de efectos de sonido:"))
+        self._sound_profile_combo = QComboBox()
+        for pid, label in SOUND_PROFILES:
+            self._sound_profile_combo.addItem(label, pid)
+        cur_idx = self._sound_profile_combo.findData(self._profile_store.sound_profile)
+        if cur_idx >= 0:
+            self._sound_profile_combo.setCurrentIndex(cur_idx)
+        self._sound_profile_combo.currentIndexChanged.connect(
+            self._on_sound_profile_changed
+        )
+        sfx_row.addWidget(self._sound_profile_combo, 1)
+        d_lay.addLayout(sfx_row)
+
+        sfx_test_row = QHBoxLayout()
+        sfx_test_row.setSpacing(8)
+        sfx_test_lbl = QLabel("Probar sonidos:")
+        sfx_test_row.addWidget(sfx_test_lbl, 0, Qt.AlignTop)
+        sfx_grid = QGridLayout()
+        sfx_grid.setSpacing(6)
+        for idx, (btn_lbl, cb) in enumerate(
+            (
+                ("Conectado", play_controller_connected_chime),
+                ("Desconectado", play_controller_disconnected_chime),
+                ("Cargando", play_battery_charging_chime),
+                ("Cargador desc.", play_battery_unplugged_chime),
+                ("Batería 100%", play_battery_full_chime),
+                ("Batería baja", play_battery_low_chime),
+            )
+        ):
+            b = QPushButton(btn_lbl)
+            b.setObjectName("MiniPill")
+            b.clicked.connect(cb)
+            sfx_grid.addWidget(b, idx // 3, idx % 3)
+        sfx_test_row.addLayout(sfx_grid, 1)
+        d_lay.addLayout(sfx_test_row)
         lay.addWidget(dev_card)
 
         health_card = QFrame()
@@ -1295,6 +1871,37 @@ class MainWindow(QMainWindow):
         h_lay.addLayout(btn_row)
         lay.addWidget(health_card)
 
+        # Card: Optional Dependencies (MangoHud, GameMode, GSR, Vosk)
+        opt_card = QFrame()
+        opt_card.setObjectName("Card")
+        opt_lay = QVBoxLayout(opt_card)
+        opt_lay.setContentsMargins(14, 12, 14, 12)
+        opt_lay.setSpacing(8)
+        opt_hdr = QHBoxLayout()
+        opt_title = QLabel("Dependencias opcionales")
+        opt_title.setObjectName("SectionTitle")
+        self._opt_distro_lbl = QLabel("Distro: detectando...")
+        self._opt_distro_lbl.setObjectName("MutedNote")
+        btn_opt_refresh = QPushButton("Comprobar")
+        btn_opt_refresh.setObjectName("MiniPill")
+        btn_opt_refresh.clicked.connect(self._refresh_optional_deps_ui)
+        opt_hdr.addWidget(opt_title)
+        opt_hdr.addStretch(1)
+        opt_hdr.addWidget(self._opt_distro_lbl)
+        opt_hdr.addWidget(btn_opt_refresh)
+        opt_lay.addLayout(opt_hdr)
+
+        self._opt_deps_rows = QVBoxLayout()
+        self._opt_deps_rows.setSpacing(6)
+        opt_lay.addLayout(self._opt_deps_rows)
+        self._opt_install_msg = QLabel("")
+        self._opt_install_msg.setWordWrap(True)
+        self._opt_install_msg.setObjectName("MutedNote")
+        self._opt_install_msg.setVisible(False)
+        opt_lay.addWidget(self._opt_install_msg)
+        lay.addWidget(opt_card)
+        self._refresh_optional_deps_ui()
+
         # Card: GitHub Update Manager
         upd_card = QFrame()
         upd_card.setObjectName("Card")
@@ -1312,15 +1919,14 @@ class MainWindow(QMainWindow):
         short_sha = local_sha[:7] if local_sha else "—"
 
         self._upd_repo_lbl = QLabel(
-            f"Repositorio: {gh_target.owner}/{gh_target.repo} · rama {gh_target.branch} "
-            f"· versión instalada v{local_ver} ({short_sha})"
+            f"v{local_ver} ({short_sha}) · {gh_target.owner}/{gh_target.repo} ({gh_target.branch})"
         )
         self._upd_repo_lbl.setWordWrap(True)
         self._upd_repo_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self._upd_repo_lbl.setStyleSheet("color: #94A3B8; font-size: 12px;")
         u_lay.addWidget(self._upd_repo_lbl)
 
-        self._upd_status_lbl = QLabel("Estado: Comprobación automática al iniciar o bajo demanda.")
+        self._upd_status_lbl = QLabel("Listo")
         self._upd_status_lbl.setWordWrap(True)
         self._upd_status_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self._upd_status_lbl.setStyleSheet("color: #CFD2DA; font-size: 12.5px;")
@@ -1509,6 +2115,25 @@ class MainWindow(QMainWindow):
         self._profile_store.minimize_to_tray = checked
         save_profile_store(self._profile_store)
 
+    def _on_sound_profile_changed(self, _idx: int) -> None:
+        pid = self._sound_profile_combo.currentData()
+        if not pid:
+            return
+        active = set_sound_profile(str(pid))
+        self._profile_store.sound_profile = active
+        save_profile_store(self._profile_store)
+
+    def _on_theme_changed(self, _idx: int) -> None:
+        tid = self._theme_combo.currentData()
+        if not tid:
+            return
+        theme_key = str(tid)
+        self.setStyleSheet(build_app_stylesheet(theme_key))
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self._profile_store.ui_theme = theme_key
+        save_profile_store(self._profile_store)
+
     # ── Circularity & Wear Test ──
 
     def _on_open_circularity_test(self) -> None:
@@ -1551,6 +2176,8 @@ class MainWindow(QMainWindow):
             self._refresh_logs()
 
     def _refresh_device_selector(self) -> None:
+        if self._reader is not None and not self._reader.isRunning():
+            self._reader.start()
         devs = list_physical_controllers()
         self._connected_devs_cache = devs
         self._device_combo.blockSignals(True)
@@ -1695,10 +2322,165 @@ class MainWindow(QMainWindow):
             )
             for v, btn in self._curve_btns.items():
                 btn.setChecked(v == closest_curve)
+
+            self._sync_trigger_widgets(cfg)
+            self._sync_wheel_widgets(cfg)
         finally:
             self._syncing_widgets = False
 
+        self._sync_active_input_mode()
         self._sync_previews()
+
+    def _sync_trigger_widgets(self, cfg: AntiDriftConfig) -> None:
+        for tag, dz, mx, cur in (
+            ("LT", cfg.lt_dz, cfg.lt_max, cfg.lt_curve),
+            ("RT", cfg.rt_dz, cfg.rt_max, cfg.rt_curve),
+        ):
+            wmap = self._trig_widgets.get(tag)
+            if not wmap:
+                continue
+            mp = max(10, min(100, round(mx * 100)))
+            dp = max(0, min(35, round(dz * 100)))
+            cp = max(40, min(250, round(cur * 100)))
+            wmap["max_slider"].setValue(mp)
+            wmap["max_label"].setText(f"{mp}%")
+            wmap["badge"].setText(f"Tope: {mp}%")
+            wmap["dz_slider"].setValue(dp)
+            wmap["dz_label"].setText(f"{dp}%")
+            wmap["curve_slider"].setValue(cp)
+            wmap["curve_label"].setText(f"{cp / 100.0:.2f}")
+
+    def _is_wheel_ui_active(self) -> bool:
+        if self._config.wheel_mode == "wheel":
+            return True
+        if self._config.wheel_mode == "gamepad":
+            return False
+        if self._family_override == "wheel":
+            return True
+        return bool(self._last_state.is_wheel or self._last_state.controller_family == "wheel")
+
+    def _sync_active_input_mode(self) -> None:
+        wheel_active = self._is_wheel_ui_active()
+        idx = 1 if wheel_active else 0
+        self._gamepad_page.setSizePolicy(
+            QSizePolicy.Preferred,
+            QSizePolicy.Ignored if wheel_active else QSizePolicy.Preferred,
+        )
+        self._wheel_page.setSizePolicy(
+            QSizePolicy.Preferred,
+            QSizePolicy.Preferred if wheel_active else QSizePolicy.Ignored,
+        )
+        if self._mode_stack.currentIndex() != idx:
+            self._mode_stack.setCurrentIndex(idx)
+        self._mode_stack.adjustSize()
+
+    @staticmethod
+    def _set_combo_by_data(combo: QComboBox, value: str) -> None:
+        for i in range(combo.count()):
+            if combo.itemData(i) == value:
+                combo.setCurrentIndex(i)
+                return
+        if combo.count() > 0:
+            combo.setCurrentIndex(0)
+
+    def _refresh_sim_aux_devices(self) -> None:
+        if not hasattr(self, "_wheel_shifter_combo"):
+            return
+        shifters, handbrakes = list_sim_aux_devices(self._last_state.physical_path)
+        was_sync = self._syncing_widgets
+        self._syncing_widgets = True
+        try:
+            self._wheel_shifter_combo.clear()
+            self._wheel_shifter_combo.addItem("Auto (detectar USB Shifter / Volante)", "auto")
+            self._wheel_shifter_combo.addItem("En el mismo volante", "same")
+            for dev in shifters:
+                self._wheel_shifter_combo.addItem(f"{dev.name} ({dev.path})", dev.path)
+            if self._config.wheel_shifter_device not in ("auto", "same", "none") and all(
+                d.path != self._config.wheel_shifter_device for d in shifters
+            ):
+                self._wheel_shifter_combo.addItem(
+                    self._config.wheel_shifter_device, self._config.wheel_shifter_device
+                )
+            self._set_combo_by_data(self._wheel_shifter_combo, self._config.wheel_shifter_device)
+
+            self._wheel_hb_combo.clear()
+            self._wheel_hb_combo.addItem("Auto (detectar USB / Volante)", "auto")
+            self._wheel_hb_combo.addItem("En el mismo volante", "same")
+            self._wheel_hb_combo.addItem("Desconectado", "none")
+            for dev in handbrakes:
+                self._wheel_hb_combo.addItem(f"{dev.name} ({dev.path})", dev.path)
+            if self._config.wheel_handbrake_device not in ("auto", "same", "none") and all(
+                d.path != self._config.wheel_handbrake_device for d in handbrakes
+            ):
+                self._wheel_hb_combo.addItem(
+                    self._config.wheel_handbrake_device, self._config.wheel_handbrake_device
+                )
+            self._set_combo_by_data(self._wheel_hb_combo, self._config.wheel_handbrake_device)
+        finally:
+            self._syncing_widgets = was_sync
+
+    def _sync_wheel_widgets(self, cfg: AntiDriftConfig) -> None:
+        for mode_id, btn in self._wheel_mode_btns.items():
+            btn.setChecked(mode_id == cfg.wheel_mode)
+        closest_rot = min(
+            self._wheel_rot_btns.keys(),
+            key=lambda d: abs(d - cfg.wheel_rotation_deg),
+        )
+        for deg, btn in self._wheel_rot_btns.items():
+            btn.setChecked(deg == closest_rot)
+
+        sdz = max(0, min(20, round(cfg.wheel_steer_dz * 100)))
+        self._wheel_steer_dz_slider.setValue(sdz)
+        self._wheel_steer_dz_lbl.setText(f"{sdz}%")
+
+        ssat = max(35, min(100, round(cfg.wheel_steer_sat * 100)))
+        self._wheel_steer_sat_slider.setValue(ssat)
+        self._wheel_steer_sat_lbl.setText(f"{ssat}%")
+
+        lin_val = max(50, min(150, round(cfg.wheel_linearity * 100)))
+        self._wheel_lin_slider.setValue(lin_val)
+        self._wheel_lin_lbl.setText(f"{lin_val / 100.0:.2f}")
+
+        self._wheel_low_lat_chk.setChecked(cfg.low_latency)
+        self._wheel_rumble_slider.setValue(max(0, min(100, cfg.rumble_gain)))
+        self._wheel_rumble_lbl.setText(f"{cfg.rumble_gain}%")
+        self._wheel_debounce_slider.setValue(max(0, min(45, cfg.debounce_ms)))
+        self._wheel_debounce_lbl.setText(f"{cfg.debounce_ms} ms")
+
+        dz_g = max(0, min(25, round(cfg.wheel_dz_gas * 100)))
+        self._wheel_dz_gas_slider.setValue(dz_g)
+        self._wheel_dz_gas_lbl.setText(f"{dz_g}%")
+
+        mg = max(50, min(100, round(cfg.wheel_max_gas * 100)))
+        self._wheel_max_gas_slider.setValue(mg)
+        self._wheel_max_gas_lbl.setText(f"{mg}%")
+
+        dz_b = max(0, min(25, round(cfg.wheel_dz_brake * 100)))
+        self._wheel_dz_brake_slider.setValue(dz_b)
+        self._wheel_dz_brake_lbl.setText(f"{dz_b}%")
+
+        mb = max(50, min(100, round(cfg.wheel_max_brake * 100)))
+        self._wheel_max_brake_slider.setValue(mb)
+        self._wheel_max_brake_lbl.setText(f"{mb}%")
+
+        self._wheel_inv_gas_chk.setChecked(cfg.wheel_invert_gas)
+        self._wheel_inv_brake_chk.setChecked(cfg.wheel_invert_brake)
+        self._wheel_combo_chk.setChecked(cfg.wheel_combined_pedals)
+        self._set_combo_by_data(self._wheel_clutch_combo, cfg.wheel_clutch_mode)
+
+        for sm_id, btn in self._wheel_shifter_btns.items():
+            btn.setChecked(sm_id == cfg.wheel_shifter_mode)
+        self._set_combo_by_data(self._wheel_shifter_combo, cfg.wheel_shifter_device)
+        self._set_combo_by_data(self._wheel_down_btn_combo, cfg.wheel_shifter_down_btn)
+        self._set_combo_by_data(self._wheel_up_btn_combo, cfg.wheel_shifter_up_btn)
+
+        self._wheel_hb_chk.setChecked(cfg.wheel_handbrake_enabled)
+        self._set_combo_by_data(self._wheel_hb_combo, cfg.wheel_handbrake_device)
+        self._set_combo_by_data(self._wheel_hb_target_combo, cfg.wheel_handbrake_target)
+        self._wheel_hb_inv_chk.setChecked(cfg.wheel_handbrake_invert)
+        hb_dz = max(5, min(85, round(cfg.wheel_handbrake_dz * 100)))
+        self._wheel_hb_dz_slider.setValue(hb_dz)
+        self._wheel_hb_dz_lbl.setText(f"{hb_dz}%")
 
     def _sync_previews(self) -> None:
         self._ls_controls.plot.set_params(
@@ -1758,20 +2540,85 @@ class MainWindow(QMainWindow):
         if self._syncing_widgets:
             return
         self._config.debounce_ms = ms
-        self._debounce_label.setText(f"{ms} ms")
+        self._syncing_widgets = True
+        try:
+            self._debounce_slider.setValue(ms)
+            self._debounce_label.setText(f"{ms} ms")
+            self._wheel_debounce_slider.setValue(ms)
+            self._wheel_debounce_lbl.setText(f"{ms} ms")
+        finally:
+            self._syncing_widgets = False
         self._sync_previews()
 
     def _on_rumble_changed(self, gain: int) -> None:
         if self._syncing_widgets:
             return
         self._config.rumble_gain = gain
-        self._rumble_label.setText(f"{gain}%")
+        self._syncing_widgets = True
+        try:
+            self._rumble_slider.setValue(gain)
+            self._rumble_label.setText(f"{gain}%")
+            self._wheel_rumble_slider.setValue(gain)
+            self._wheel_rumble_lbl.setText(f"{gain}%")
+        finally:
+            self._syncing_widgets = False
         self._sync_previews()
 
     def _on_low_latency_changed(self, checked: bool) -> None:
         if self._syncing_widgets:
             return
-        self._config.low_latency = checked
+        self._config.low_latency = bool(checked)
+        self._syncing_widgets = True
+        try:
+            self._low_lat_chk.setChecked(bool(checked))
+            self._wheel_low_lat_chk.setChecked(bool(checked))
+        finally:
+            self._syncing_widgets = False
+        self._sync_previews()
+
+    def _on_trigger_max_changed(self, tag: str, pct: int) -> None:
+        if self._syncing_widgets:
+            return
+        val = round(max(10, min(100, pct)) / 100.0, 2)
+        if tag == "LT":
+            self._config.lt_max = val
+        else:
+            self._config.rt_max = val
+        self._syncing_widgets = True
+        try:
+            self._sync_trigger_widgets(self._config)
+        finally:
+            self._syncing_widgets = False
+        self._sync_previews()
+
+    def _on_trigger_dz_changed(self, tag: str, pct: int) -> None:
+        if self._syncing_widgets:
+            return
+        val = round(max(0, min(35, pct)) / 100.0, 2)
+        if tag == "LT":
+            self._config.lt_dz = val
+        else:
+            self._config.rt_dz = val
+        self._syncing_widgets = True
+        try:
+            self._sync_trigger_widgets(self._config)
+        finally:
+            self._syncing_widgets = False
+        self._sync_previews()
+
+    def _on_trigger_curve_changed(self, tag: str, cval: int) -> None:
+        if self._syncing_widgets:
+            return
+        val = round(max(40, min(250, cval)) / 100.0, 2)
+        if tag == "LT":
+            self._config.lt_curve = val
+        else:
+            self._config.rt_curve = val
+        self._syncing_widgets = True
+        try:
+            self._sync_trigger_widgets(self._config)
+        finally:
+            self._syncing_widgets = False
         self._sync_previews()
 
     def _on_hair_trigger_changed(self, checked: bool) -> None:
@@ -1794,6 +2641,138 @@ class MainWindow(QMainWindow):
             btn.blockSignals(True)
             btn.setChecked(v == curve_val)
             btn.blockSignals(False)
+        self._sync_previews()
+
+    def _on_wheel_mode_selected(self, mode_id: str) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_mode = mode_id
+        for m, btn in self._wheel_mode_btns.items():
+            btn.blockSignals(True)
+            btn.setChecked(m == mode_id)
+            btn.blockSignals(False)
+        if mode_id == "wheel":
+            self._set_preview_family("wheel")
+        elif mode_id in ("auto", "gamepad") and self._family_override == "wheel":
+            self._set_preview_family(None)
+        self._sync_active_input_mode()
+        self._sync_previews()
+
+    def _on_shifter_mode_selected(self, sm_id: str) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_shifter_mode = sm_id
+        for s, btn in self._wheel_shifter_btns.items():
+            btn.blockSignals(True)
+            btn.setChecked(s == sm_id)
+            btn.blockSignals(False)
+        self._sync_previews()
+
+    def _on_wheel_aux_combo_changed(self) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_clutch_mode = str(self._wheel_clutch_combo.currentData() or "none")
+        self._config.wheel_shifter_device = str(self._wheel_shifter_combo.currentData() or "auto")
+        self._config.wheel_shifter_down_btn = str(self._wheel_down_btn_combo.currentData() or "LB")
+        self._config.wheel_shifter_up_btn = str(self._wheel_up_btn_combo.currentData() or "RB")
+        self._config.wheel_handbrake_device = str(self._wheel_hb_combo.currentData() or "auto")
+        self._config.wheel_handbrake_target = str(self._wheel_hb_target_combo.currentData() or "A")
+        self._sync_previews()
+
+    def _on_wheel_hb_toggled(self, checked: bool) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_handbrake_enabled = bool(checked)
+        self._sync_previews()
+
+    def _on_wheel_hb_inv_toggled(self, checked: bool) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_handbrake_invert = bool(checked)
+        self._sync_previews()
+
+    def _on_wheel_hb_dz_changed(self, pct: int) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_handbrake_dz = round(pct / 100.0, 2)
+        self._wheel_hb_dz_lbl.setText(f"{pct}%")
+        self._sync_previews()
+
+    def _on_wheel_rot_selected(self, deg: int) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_rotation_deg = deg
+        for d, btn in self._wheel_rot_btns.items():
+            btn.blockSignals(True)
+            btn.setChecked(d == deg)
+            btn.blockSignals(False)
+        self._sync_previews()
+
+    def _on_wheel_steer_dz_changed(self, pct: int) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_steer_dz = round(pct / 100.0, 3)
+        self._wheel_steer_dz_lbl.setText(f"{pct}%")
+        self._sync_previews()
+
+    def _on_wheel_steer_sat_changed(self, pct: int) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_steer_sat = round(pct / 100.0, 2)
+        self._wheel_steer_sat_lbl.setText(f"{pct}%")
+        self._sync_previews()
+
+    def _on_wheel_lin_changed(self, val: int) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_linearity = round(val / 100.0, 2)
+        self._wheel_lin_lbl.setText(f"{val / 100.0:.2f}")
+        self._sync_previews()
+
+    def _on_wheel_dz_gas_changed(self, pct: int) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_dz_gas = round(pct / 100.0, 3)
+        self._wheel_dz_gas_lbl.setText(f"{pct}%")
+        self._sync_previews()
+
+    def _on_wheel_max_gas_changed(self, pct: int) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_max_gas = round(pct / 100.0, 2)
+        self._wheel_max_gas_lbl.setText(f"{pct}%")
+        self._sync_previews()
+
+    def _on_wheel_dz_brake_changed(self, pct: int) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_dz_brake = round(pct / 100.0, 3)
+        self._wheel_dz_brake_lbl.setText(f"{pct}%")
+        self._sync_previews()
+
+    def _on_wheel_max_brake_changed(self, pct: int) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_max_brake = round(pct / 100.0, 2)
+        self._wheel_max_brake_lbl.setText(f"{pct}%")
+        self._sync_previews()
+
+    def _on_wheel_inv_gas_changed(self, checked: bool) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_invert_gas = bool(checked)
+        self._sync_previews()
+
+    def _on_wheel_inv_brake_changed(self, checked: bool) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_invert_brake = bool(checked)
+        self._sync_previews()
+
+    def _on_wheel_combo_changed(self, checked: bool) -> None:
+        if self._syncing_widgets:
+            return
+        self._config.wheel_combined_pedals = bool(checked)
         self._sync_previews()
 
     def _on_center_spin_changed(self, tag: str, axis: str, val: int) -> None:
@@ -1915,6 +2894,7 @@ class MainWindow(QMainWindow):
         self._btn_auto_cal.setEnabled(False)
         self._cal_progress.setValue(0)
         self._cal_progress.setVisible(True)
+        self._cal_info.setVisible(True)
         self._cal_info.setText(
             "Midiendo reposo (1.5 s)... No toques las palancas."
         )
@@ -1956,6 +2936,7 @@ class MainWindow(QMainWindow):
     def _set_preview_family(self, family: str | None) -> None:
         self._family_override = family
         self._controller_widget.set_family_override(family)
+        self._sync_active_input_mode()
         self._refresh_family_badge()
 
     def _refresh_family_badge(self) -> None:
@@ -1964,6 +2945,7 @@ class MainWindow(QMainWindow):
             "playstation": "PS",
             "nintendo_pro": "Switch Pro",
             "joycon": "Joy-Con",
+            "wheel": "Volante",
         }
         active = self._controller_widget.active_family()
         prefix = "Auto: " if self._family_override is None else ""
@@ -2025,6 +3007,17 @@ class MainWindow(QMainWindow):
         if not self._sim_btn.isChecked():
             self._controller_widget.set_controller_state(state)
             self._update_simple_readout(state)
+        if state.physical_stable_id != prev_stable or state.connected_count != prev_count:
+            if state.is_wheel or state.controller_family == "wheel":
+                self._wheel_sub_lbl.setText(
+                    f"Conectado: {state.physical_name or 'Volante'} · Listo para volante, pedales, shifter y freno de mano."
+                )
+            else:
+                self._wheel_sub_lbl.setText(
+                    "Interfaz adaptada exclusivamente para volante, pedales, palanca y freno de mano."
+                )
+            self._refresh_sim_aux_devices()
+        self._sync_active_input_mode()
         self._refresh_family_badge()
         if self._circ_dialog is not None:
             self._circ_dialog.feed_state(state)
@@ -2032,6 +3025,83 @@ class MainWindow(QMainWindow):
             self._macros_tab.update_detected_extra_keys(state.supported_extra_keys)
         if hasattr(self, "_clips_tab"):
             self._clips_tab.process_controller_state(state)
+        self._check_connection_sounds(state)
+        self._check_battery_sounds(state)
+
+    def _check_connection_sounds(self, state: ControllerState) -> None:
+        is_conn = state.mode != "disconnected"
+        if self._conn_prev_connected is None:
+            self._conn_prev_connected = is_conn
+            return
+        if not self._conn_prev_connected and is_conn:
+            self._conn_last_chime_at = time.monotonic()
+            play_controller_connected_chime()
+        elif self._conn_prev_connected and not is_conn:
+            play_controller_disconnected_chime()
+            self._bat_prev_device_id = None
+            self._bat_prev_charging = None
+            self._bat_prev_level = None
+            self._bat_low_last_at = 0.0
+        self._conn_prev_connected = is_conn
+
+    def _emit_battery_low_alert(self, lvl: int) -> None:
+        self._bat_low_last_at = time.monotonic()
+        self.statusBar().showMessage(f"Batería baja del mando ({lvl}%)", 4500)
+        if time.monotonic() - self._conn_last_chime_at < 0.4:
+            QTimer.singleShot(550, play_battery_low_chime)
+        else:
+            play_battery_low_chime()
+
+    def _check_battery_sounds(self, state: ControllerState) -> None:
+        chg = bool(state.battery_charging)
+        if state.battery_level is None and not chg:
+            return
+        dev_id = state.physical_stable_id or state.physical_path or "__default__"
+        lvl = max(0, min(100, int(state.battery_level))) if state.battery_level is not None else None
+        now = time.monotonic()
+
+        if dev_id != self._bat_prev_device_id:
+            self._bat_prev_device_id = dev_id
+            self._bat_prev_charging = chg
+            self._bat_prev_level = lvl
+            self._bat_full_notified = lvl is not None and lvl >= 100
+            self._bat_low_notified = lvl is not None and lvl <= 20 and not chg
+            if self._bat_low_notified and lvl is not None:
+                self._emit_battery_low_alert(lvl)
+            return
+
+        prev_chg = self._bat_prev_charging
+        if prev_chg is False and chg:
+            self._bat_low_notified = False
+            self._bat_low_last_at = 0.0
+            play_battery_charging_chime()
+        elif prev_chg is True and not chg:
+            play_battery_unplugged_chime()
+
+        if lvl is not None:
+            if chg and lvl >= 100 and not self._bat_full_notified:
+                self._bat_full_notified = True
+                play_battery_full_chime()
+            elif lvl < 98:
+                self._bat_full_notified = False
+
+            if not chg and lvl <= 20:
+                repeat_interval = 90.0 if lvl <= 10 else (180.0 if lvl <= 15 else 0.0)
+                should_repeat = (
+                    repeat_interval > 0.0
+                    and self._bat_low_notified
+                    and (now - self._bat_low_last_at >= repeat_interval)
+                )
+                if not self._bat_low_notified or should_repeat:
+                    self._bat_low_notified = True
+                    self._emit_battery_low_alert(lvl)
+            elif chg or lvl >= 25:
+                self._bat_low_notified = False
+                self._bat_low_last_at = 0.0
+
+        self._bat_prev_charging = chg
+        if lvl is not None:
+            self._bat_prev_level = lvl
 
     def _on_clip_notification(self, title: str, msg: str, clip_path: str = "") -> None:
         self.statusBar().showMessage(f"{title}: {msg}", 4500)
@@ -2128,16 +3198,32 @@ class MainWindow(QMainWindow):
             pressed.append("Cruceta ◀")
         elif state.hat_x > 0:
             pressed.append("Cruceta ▶")
+        is_wheel_view = state.is_wheel or self._controller_widget.active_family() == "wheel"
+        if is_wheel_view and connected:
+            deg = (float(state.out_lx) / float(AXIS_MAX)) * (float(self._config.wheel_rotation_deg) * 0.5)
+            if abs(deg) >= 1.0:
+                pressed.insert(0, f"Giro {'+' if deg > 0 else ''}{deg:.0f}°")
         if lt_pct >= 5:
-            pressed.append(f"LT {lt_pct}%")
+            pressed.append(("Freno " if is_wheel_view else "LT ") + f"{lt_pct}%")
         if rt_pct >= 5:
-            pressed.append(f"RT {rt_pct}%")
+            pressed.append(("Gas " if is_wheel_view else "RT ") + f"{rt_pct}%")
+        if is_wheel_view:
+            hb_pct = round((max(0, state.handbrake) / 1023.0) * 100.0)
+            cl_pct = round((max(0, state.clutch) / 1023.0) * 100.0)
+            if hb_pct >= 5:
+                pressed.append(f"F.Mano {hb_pct}%")
+            if cl_pct >= 5:
+                pressed.append(f"Embrague {cl_pct}%")
+            if state.shifter_gear:
+                pressed.append(f"Marcha {state.shifter_gear}")
 
         if pressed:
             self._active_buttons_label.setText("Pulsando: " + "  ·  ".join(pressed))
         elif connected:
             self._active_buttons_label.setText(
-                "Listo · Pulsa botones o mueve las palancas para probar."
+                "Listo · Gira el volante o pisa los pedales para probar."
+                if is_wheel_view
+                else "Listo · Pulsa botones o mueve las palancas para probar."
             )
         else:
             self._active_buttons_label.setText(
@@ -2238,6 +3324,81 @@ class MainWindow(QMainWindow):
     def _refresh_logs(self) -> None:
         self._log_view.setPlainText(get_service_logs())
 
+    def _refresh_optional_deps_ui(self) -> None:
+        if not hasattr(self, "_opt_deps_rows"):
+            return
+        while self._opt_deps_rows.count():
+            item = self._opt_deps_rows.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+
+        items: list[OptionalDepStatus] = check_optional_dependencies()
+        if items:
+            d = items[0].distro
+            self._opt_distro_lbl.setText(f"{d.pretty_name} ({d.pkg_manager})")
+
+        for dep in items:
+            row_f = QFrame()
+            row_f.setStyleSheet(
+                "background-color: #0B0E14; border: 1px solid #1E2630; border-radius: 6px;"
+            )
+            rlay = QHBoxLayout(row_f)
+            rlay.setContentsMargins(10, 7, 10, 7)
+            rlay.setSpacing(8)
+
+            txt_col = QVBoxLayout()
+            txt_col.setSpacing(1)
+            nlbl = QLabel(dep.name)
+            nlbl.setStyleSheet("font-weight: 700; color: #F8FAFC; font-size: 12.5px;")
+            nlbl.setToolTip(dep.description)
+            row_f.setToolTip(dep.description)
+            txt_col.addWidget(nlbl)
+            rlay.addLayout(txt_col, 1)
+
+            if dep.installed:
+                st_lbl = QLabel("Instalado")
+                st_lbl.setStyleSheet("color: #34D399; font-weight: 700; font-size: 12px;")
+                rlay.addWidget(st_lbl)
+            else:
+                pkg_hint = ", ".join(dep.packages) if dep.packages else dep.distro.pkg_manager
+                btn = QPushButton(f"Instalar ({pkg_hint})")
+                btn.setObjectName("AccentBtn")
+                btn.setEnabled(
+                    bool(dep.install_cmd) or dep.id in ("vosk", "gsr")
+                )
+                btn.clicked.connect(
+                    lambda _=False, did=dep.id: self._on_install_optional_dep(did)
+                )
+                rlay.addWidget(btn)
+            self._opt_deps_rows.addWidget(row_f)
+
+    def _on_install_optional_dep(self, dep_id: str) -> None:
+        if getattr(self, "_opt_inst_thread", None) is not None:
+            return
+        self._opt_install_msg.setVisible(True)
+        self._opt_install_msg.setText(f"Instalando {dep_id} según tu distribución...")
+        th = _OptionalDepInstallThread(dep_id, self)
+        th.progress.connect(lambda m: self._opt_install_msg.setText(m))
+        th.finished_install.connect(self._on_optional_dep_installed)
+        self._opt_inst_thread = th
+        th.start()
+
+    def _on_optional_dep_installed(self, dep_id: str, ok: bool, msg: str) -> None:
+        self._opt_inst_thread = None
+        self._opt_install_msg.setVisible(True)
+        self._opt_install_msg.setText(msg)
+        self._refresh_optional_deps_ui()
+        if hasattr(self, "_mangohud_tab"):
+            self._mangohud_tab.refresh_installation_status()
+        if hasattr(self, "_clips_tab"):
+            self._clips_tab._refresh_install_hints()
+            self._clips_tab._populate_devices()
+        if ok:
+            self.statusBar().showMessage(msg, 5000)
+        else:
+            QMessageBox.warning(self, f"Instalar {dep_id}", msg)
+
     def _start_deps_check(self) -> None:
         if getattr(self, "_deps_chk_thread", None) is not None:
             return
@@ -2286,6 +3447,9 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_clips_tab"):
             self._clips_tab._refresh_install_hints()
             self._clips_tab._populate_devices()
+        if hasattr(self, "_mangohud_tab"):
+            self._mangohud_tab.refresh_installation_status()
+        self._refresh_optional_deps_ui()
         if ok:
             self.statusBar().showMessage(msg, 5000)
         else:

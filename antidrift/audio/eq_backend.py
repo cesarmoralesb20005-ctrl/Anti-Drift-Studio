@@ -17,6 +17,7 @@ from .eq_config import (
     EQ_BAND_TYPES,
     EqualizerConfig,
     compute_stereo_dsp_params,
+    compute_surround_dsp_params,
     effective_preamp_db,
 )
 
@@ -26,6 +27,25 @@ EQ_SINK_DESC = "Anti-Drift Studio EQ"
 EQ_DIR = Path.home() / ".config" / "antidrift-studio"
 EQ_CONF_PATH = EQ_DIR / "eq-filter-chain.conf"
 EQ_PID_PATH = EQ_DIR / "eq-pipewire.pid"
+_SOFA_CANDIDATES = (
+    Path("/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa"),
+    Path("/usr/share/libmysofa/default.sofa"),
+)
+_SOFA_PLUGIN_CANDIDATES = (
+    Path("/usr/lib/x86_64-linux-gnu/spa-0.2/filter-graph/libspa-filter-graph-plugin-sofa.so"),
+    Path("/usr/lib/spa-0.2/filter-graph/libspa-filter-graph-plugin-sofa.so"),
+    Path("/usr/lib64/spa-0.2/filter-graph/libspa-filter-graph-plugin-sofa.so"),
+)
+
+
+def find_sofa_hrtf_path() -> str | None:
+    """Return path to installed SOFA HRTF dataset if PipeWire sofa plugin is available."""
+    if not any(p.exists() for p in _SOFA_PLUGIN_CANDIDATES):
+        return None
+    for cand in _SOFA_CANDIDATES:
+        if cand.exists():
+            return str(cand)
+    return None
 EQ_SERVICE_NAME = "antidrift-eq.service"
 EQ_SERVICE_PATH = Path.home() / ".config" / "systemd" / "user" / EQ_SERVICE_NAME
 
@@ -332,6 +352,7 @@ def generate_pipewire_eq_conf(cfg: EqualizerConfig, target_sink: str = "") -> st
     mult = 1.0 if cfg.bypass else round(10.0 ** (eff_pre / 20.0), 6)
     gains = [0.0] * len(EQ_BAND_FREQS) if cfg.bypass else list(cfg.band_gains)
     st = compute_stereo_dsp_params(cfg.stereo_enabled, cfg.stereo_width, bypass=cfg.bypass)
+    sr = compute_surround_dsp_params(cfg.surround_enabled, cfg.surround_intensity, bypass=cfg.bypass)
 
     nodes_lines = [
         '                    { type = builtin name = inL label = copy }',
@@ -346,9 +367,49 @@ def generate_pipewire_eq_conf(cfg: EqualizerConfig, target_sink: str = "") -> st
         f'                    {{ type = builtin name = st_side_blend label = mixer control = {{ "Gain 1" = {st["side_gain"]:.4f} "Gain 2" = {st["haas_gain"]:.4f} "Gain 3" = {st["raw_side_gain"]:.4f} }} }}',
         '                    { type = builtin name = st_outL label = mixer control = { "Gain 1" = 1.0 "Gain 2" = 1.0 } }',
         '                    { type = builtin name = st_outR label = mixer control = { "Gain 1" = 1.0 "Gain 2" = -1.0 } }',
-        f'                    {{ type = builtin name = preamp label = linear control = {{ "Mult" = {mult:.6f} "Add" = 0.0 }} }}',
-        f'                    {{ type = builtin name = preampR label = linear control = {{ "Mult" = {mult:.6f} "Add" = 0.0 }} }}',
     ]
+    # Use the uncompressed Mid/Side + allpass + 18ms/29ms spatial wrap Stereo 3D graph
+    sofa_file = None
+    if sofa_file:
+        nodes_lines.extend(
+            [
+                '                    { type = builtin name = surround_bassL label = bq_lowpass control = { "Freq" = 200.0 "Q" = 0.500 } }',
+                '                    { type = builtin name = surround_bassR label = bq_lowpass control = { "Freq" = 200.0 "Q" = 0.500 } }',
+                '                    { type = builtin name = surround_hiL label = bq_highpass control = { "Freq" = 200.0 "Q" = 0.500 } }',
+                '                    { type = builtin name = surround_hiR label = bq_highpass control = { "Freq" = 200.0 "Q" = 0.500 } }',
+                f'                    {{ type = sofa name = surround_sofa_l label = spatializer config = {{ "filename" = "{sofa_file}" "normalize" = true }} control = {{ "Azimuth" = 125.0 "Elevation" = 18.0 "Radius" = 1.6 }} }}',
+                f'                    {{ type = sofa name = surround_sofa_r label = spatializer config = {{ "filename" = "{sofa_file}" "normalize" = true }} control = {{ "Azimuth" = -125.0 "Elevation" = 18.0 "Radius" = 1.6 }} }}',
+                f'                    {{ type = builtin name = surround_blendL label = mixer control = {{ "Gain 1" = {sr["direct_gain"]:.4f} "Gain 2" = {sr["sofa_gain"]:.4f} "Gain 3" = {sr["sofa_cross_gain"]:.4f} "Gain 4" = {sr["bass_gain"]:.4f} }} }}',
+                f'                    {{ type = builtin name = surround_blendR label = mixer control = {{ "Gain 1" = {sr["direct_gain"]:.4f} "Gain 2" = {sr["sofa_cross_gain"]:.4f} "Gain 3" = {sr["sofa_gain"]:.4f} "Gain 4" = {sr["bass_gain"]:.4f} }} }}',
+                f'                    {{ type = builtin name = surround_tameL label = bq_peaking control = {{ "Freq" = 3800.0 "Q" = 1.000 "Gain" = {sr["tame_db"]:.2f} }} }}',
+                f'                    {{ type = builtin name = surround_tameR label = bq_peaking control = {{ "Freq" = 3800.0 "Q" = 1.000 "Gain" = {sr["tame_db"]:.2f} }} }}',
+                f'                    {{ type = builtin name = preamp label = linear control = {{ "Mult" = {mult:.6f} "Add" = 0.0 }} }}',
+                f'                    {{ type = builtin name = preampR label = linear control = {{ "Mult" = {mult:.6f} "Add" = 0.0 }} }}',
+            ]
+        )
+    else:
+        nodes_lines.extend(
+            [
+                '                    { type = builtin name = surround_hpL label = bq_highpass control = { "Freq" = 320.0 "Q" = 0.707 } }',
+                '                    { type = builtin name = surround_hpR label = bq_highpass control = { "Freq" = 320.0 "Q" = 0.707 } }',
+                '                    { type = builtin name = surround_apL label = bq_allpass control = { "Freq" = 380.0 "Q" = 0.650 } }',
+                '                    { type = builtin name = surround_apR label = bq_allpass control = { "Freq" = 1420.0 "Q" = 0.650 } }',
+                '                    { type = builtin name = surround_wrapDelL label = delay config = { "max-delay" = 1 } control = { "Delay (s)" = 0.0115 "Feedback" = 0.0 "Feedforward" = 0.0 } }',
+                '                    { type = builtin name = surround_wrapDelR label = delay config = { "max-delay" = 1 } control = { "Delay (s)" = 0.0175 "Feedback" = 0.0 "Feedforward" = 0.0 } }',
+                '                    { type = builtin name = surround_delL label = delay config = { "max-delay" = 1 } control = { "Delay (s)" = 0.0055 "Feedback" = 0.0 "Feedforward" = 0.0 } }',
+                '                    { type = builtin name = surround_delR label = delay config = { "max-delay" = 1 } control = { "Delay (s)" = 0.0040 "Feedback" = 0.0 "Feedforward" = 0.0 } }',
+                '                    { type = builtin name = surround_lpL label = bq_lowpass control = { "Freq" = 12000.0 "Q" = 0.707 } }',
+                '                    { type = builtin name = surround_lpR label = bq_lowpass control = { "Freq" = 12000.0 "Q" = 0.707 } }',
+                f'                    {{ type = builtin name = surround_blendL label = mixer control = {{ "Gain 1" = {sr["direct_gain"]:.4f} "Gain 2" = {sr["wrap_gain"]:.4f} "Gain 3" = {sr["cross_gain"]:.4f} }} }}',
+                f'                    {{ type = builtin name = surround_blendR label = mixer control = {{ "Gain 1" = {sr["direct_gain"]:.4f} "Gain 2" = {sr["wrap_gain_r"]:.4f} "Gain 3" = {sr["cross_gain_r"]:.4f} }} }}',
+                '                    { type = builtin name = surround_elevChestL label = bq_peaking control = { "Freq" = 280.0 "Q" = 1.100 "Gain" = 0.0 } }',
+                '                    { type = builtin name = surround_elevChestR label = bq_peaking control = { "Freq" = 280.0 "Q" = 1.100 "Gain" = 0.0 } }',
+                '                    { type = builtin name = surround_elevAirL label = bq_peaking control = { "Freq" = 7500.0 "Q" = 1.200 "Gain" = 0.0 } }',
+                '                    { type = builtin name = surround_elevAirR label = bq_peaking control = { "Freq" = 7500.0 "Q" = 1.200 "Gain" = 0.0 } }',
+                f'                    {{ type = builtin name = preamp label = linear control = {{ "Mult" = {mult:.6f} "Add" = 0.0 }} }}',
+                f'                    {{ type = builtin name = preampR label = linear control = {{ "Mult" = {mult:.6f} "Add" = 0.0 }} }}',
+            ]
+        )
 
     links_lines = [
         '                    { output = "inL:Out" input = "st_mid:In 1" }',
@@ -367,11 +428,61 @@ def generate_pipewire_eq_conf(cfg: EqualizerConfig, target_sink: str = "") -> st
         '                    { output = "st_side_blend:Out" input = "st_outL:In 2" }',
         '                    { output = "st_mid:Out" input = "st_outR:In 1" }',
         '                    { output = "st_side_blend:Out" input = "st_outR:In 2" }',
-        '                    { output = "st_outL:Out" input = "preamp:In" }',
-        '                    { output = "st_outR:Out" input = "preampR:In" }',
-        '                    { output = "preamp:Out" input = "b1:In" }',
-        '                    { output = "preampR:Out" input = "b1R:In" }',
     ]
+    if sofa_file:
+        links_lines.extend(
+            [
+                '                    { output = "st_outL:Out" input = "surround_bassL:In" }',
+                '                    { output = "st_outR:Out" input = "surround_bassR:In" }',
+                '                    { output = "st_outL:Out" input = "surround_hiL:In" }',
+                '                    { output = "st_outR:Out" input = "surround_hiR:In" }',
+                '                    { output = "surround_hiL:Out" input = "surround_sofa_l:In" }',
+                '                    { output = "surround_hiR:Out" input = "surround_sofa_r:In" }',
+                '                    { output = "surround_hiL:Out" input = "surround_blendL:In 1" }',
+                '                    { output = "surround_sofa_l:Out L" input = "surround_blendL:In 2" }',
+                '                    { output = "surround_sofa_r:Out L" input = "surround_blendL:In 3" }',
+                '                    { output = "surround_bassL:Out" input = "surround_blendL:In 4" }',
+                '                    { output = "surround_hiR:Out" input = "surround_blendR:In 1" }',
+                '                    { output = "surround_sofa_l:Out R" input = "surround_blendR:In 2" }',
+                '                    { output = "surround_sofa_r:Out R" input = "surround_blendR:In 3" }',
+                '                    { output = "surround_bassR:Out" input = "surround_blendR:In 4" }',
+                '                    { output = "surround_blendL:Out" input = "surround_tameL:In" }',
+                '                    { output = "surround_blendR:Out" input = "surround_tameR:In" }',
+                '                    { output = "surround_tameL:Out" input = "preamp:In" }',
+                '                    { output = "surround_tameR:Out" input = "preampR:In" }',
+                '                    { output = "preamp:Out" input = "b1:In" }',
+                '                    { output = "preampR:Out" input = "b1R:In" }',
+            ]
+        )
+    else:
+        links_lines.extend(
+            [
+                '                    { output = "st_outL:Out" input = "surround_hpL:In" }',
+                '                    { output = "st_outR:Out" input = "surround_hpR:In" }',
+                '                    { output = "surround_hpL:Out" input = "surround_apL:In" }',
+                '                    { output = "surround_hpR:Out" input = "surround_apR:In" }',
+                '                    { output = "surround_apL:Out" input = "surround_wrapDelL:In" }',
+                '                    { output = "surround_apR:Out" input = "surround_wrapDelR:In" }',
+                '                    { output = "surround_wrapDelL:Out" input = "surround_lpL:In" }',
+                '                    { output = "surround_wrapDelR:Out" input = "surround_lpR:In" }',
+                '                    { output = "surround_lpL:Out" input = "surround_delL:In" }',
+                '                    { output = "surround_lpR:Out" input = "surround_delR:In" }',
+                '                    { output = "st_outL:Out" input = "surround_blendL:In 1" }',
+                '                    { output = "surround_lpL:Out" input = "surround_blendL:In 2" }',
+                '                    { output = "surround_delR:Out" input = "surround_blendL:In 3" }',
+                '                    { output = "st_outR:Out" input = "surround_blendR:In 1" }',
+                '                    { output = "surround_lpR:Out" input = "surround_blendR:In 2" }',
+                '                    { output = "surround_delL:Out" input = "surround_blendR:In 3" }',
+                '                    { output = "surround_blendL:Out" input = "surround_elevChestL:In" }',
+                '                    { output = "surround_blendR:Out" input = "surround_elevChestR:In" }',
+                '                    { output = "surround_elevChestL:Out" input = "surround_elevAirL:In" }',
+                '                    { output = "surround_elevChestR:Out" input = "surround_elevAirR:In" }',
+                '                    { output = "surround_elevAirL:Out" input = "preamp:In" }',
+                '                    { output = "surround_elevAirR:Out" input = "preampR:In" }',
+                '                    { output = "preamp:Out" input = "b1:In" }',
+                '                    { output = "preampR:Out" input = "b1R:In" }',
+            ]
+        )
 
     for idx, (freq, ftype, q_val, gain) in enumerate(
         zip(EQ_BAND_FREQS, EQ_BAND_TYPES, EQ_BAND_Q, gains), start=1
@@ -466,7 +577,7 @@ def _node_has_stereo_graph(obj: dict | None) -> bool:
     for entry in props_list:
         if isinstance(entry, dict):
             params = entry.get("params") or []
-            if "st_side_blend:Gain 1" in params:
+            if "surround_elevAirL:Gain" in params:
                 return True
     return False
 
@@ -499,6 +610,14 @@ def apply_eq_live_params(cfg: EqualizerConfig) -> bool:
     mult = 1.0 if cfg.bypass else round(10.0 ** (eff_pre / 20.0), 6)
     gains = [0.0] * len(EQ_BAND_FREQS) if cfg.bypass else list(cfg.band_gains)
     st = compute_stereo_dsp_params(cfg.stereo_enabled, cfg.stereo_width, bypass=cfg.bypass)
+    sr = compute_surround_dsp_params(cfg.surround_enabled, cfg.surround_intensity, bypass=cfg.bypass)
+
+    # Use the uncompressed Mid/Side + allpass + 18ms/29ms spatial wrap Stereo 3D graph
+    sofa_file = None
+    g2_l = sr["sofa_gain"] if sofa_file else sr["wrap_gain"]
+    g3_l = sr["sofa_cross_gain"] if sofa_file else sr["cross_gain"]
+    g2_r = sr["sofa_cross_gain"] if sofa_file else sr["wrap_gain_r"]
+    g3_r = sr["sofa_gain"] if sofa_file else sr["cross_gain_r"]
 
     tokens = [
         f'"st_exc_4k:Gain" {st["exciter_4k_db"]:.2f}',
@@ -508,6 +627,16 @@ def apply_eq_live_params(cfg: EqualizerConfig) -> bool:
         f'"st_side_blend:Gain 1" {st["side_gain"]:.4f}',
         f'"st_side_blend:Gain 2" {st["haas_gain"]:.4f}',
         f'"st_side_blend:Gain 3" {st["raw_side_gain"]:.4f}',
+        f'"surround_blendL:Gain 1" {sr["direct_gain"]:.4f}',
+        f'"surround_blendL:Gain 2" {g2_l:.4f}',
+        f'"surround_blendL:Gain 3" {g3_l:.4f}',
+        f'"surround_blendR:Gain 1" {sr["direct_gain"]:.4f}',
+        f'"surround_blendR:Gain 2" {g2_r:.4f}',
+        f'"surround_blendR:Gain 3" {g3_r:.4f}',
+        '"surround_elevChestL:Gain" 0.00',
+        '"surround_elevChestR:Gain" 0.00',
+        '"surround_elevAirL:Gain" 0.00',
+        '"surround_elevAirR:Gain" 0.00',
         f'"preamp:Mult" {mult:.6f}',
         f'"preampR:Mult" {mult:.6f}',
     ]
@@ -515,8 +644,97 @@ def apply_eq_live_params(cfg: EqualizerConfig) -> bool:
         g = float(gain)
         tokens.append(f'"b{idx}:Gain" {g:.2f}')
         tokens.append(f'"b{idx}R:Gain" {g:.2f}')
+    if sofa_file:
+        tokens.extend(
+            [
+                f'"surround_blendL:Gain 4" {sr["bass_gain"]:.4f}',
+                f'"surround_blendR:Gain 4" {sr["bass_gain"]:.4f}',
+                f'"surround_tameL:Gain" {sr["tame_db"]:.2f}',
+                f'"surround_tameR:Gain" {sr["tame_db"]:.2f}',
+            ]
+        )
     pod = "{ params = [ " + " ".join(tokens) + " ] }"
     rc, _, _ = _run(["pw-cli", "s", str(nid), "Props", pod])
+    return rc == 0
+
+
+def set_surround_orbit_3d(
+    nid: int,
+    angle_deg: float,
+    intensity: float = 0.5,
+    static_vocals: bool = False,
+) -> bool:
+    """Smoothly orbit the song (or only instruments when static_vocals=True) 360deg around the head.
+
+    Modulates only mixer Gain 1/2/3 and elevation Gain parameters (no Delay or Filter Freq changes)
+    so there are zero pops/flickers and zero compression.
+    """
+    if nid is None:
+        return False
+    import math
+    k = max(0.0, min(1.0, float(intensity)))
+    theta = math.radians(angle_deg)
+    front_back = math.cos(theta)   # +1 = front, -1 = behind
+    left_right = math.sin(theta)   # +1 = right, -1 = left
+
+    if static_vocals:
+        # Keep centered direct signal (vocals) locked in front while spatial wrap revolves
+        locked = round(0.95 - 0.12 * k, 4)
+        direct_l = locked
+        direct_r = locked
+    else:
+        # Pan depth scales with intensity while guaranteeing a solid >= 0.48 floor in both ears
+        pan_depth = 0.18 + 0.22 * k
+        center_base = 0.88 - 0.08 * k * (1.0 - front_back) * 0.5
+        direct_l = max(0.48, min(1.02, center_base - pan_depth * left_right))
+        direct_r = max(0.48, min(1.02, center_base + pan_depth * left_right))
+
+    # Front (+/+ in-phase wrap) -> Behind (+/- out-of-phase surround wrap)
+    amp = 0.28 + 0.52 * k
+    phase_r = max(-1.0, min(1.0, front_back * 1.4))
+    rear_amt = 0.55 - 0.45 * front_back
+    wrap_l = amp * (0.55 - 0.35 * left_right) * (0.45 + 0.55 * rear_amt)
+    wrap_r = amp * (0.55 + 0.35 * left_right) * (0.45 + 0.55 * rear_amt) * phase_r
+    cross_l = -amp * (0.35 + 0.25 * left_right) * rear_amt
+    cross_r = amp * (0.35 - 0.25 * left_right) * rear_amt
+
+    # Up/Down elevation pinna + torso spectral cues (Gain only, fixed Freq/Q -> zero pops)
+    elev_wave = math.sin(theta * 0.5 + 0.7)
+    air_db = (-0.35 + 4.15 * elev_wave) * k     # +3.8 dB overhead, -4.5 dB below
+    chest_db = (0.30 - 2.10 * elev_wave) * k    # -1.8 dB overhead, +2.4 dB below
+
+    tokens = [
+        f'"surround_blendL:Gain 1" {direct_l:.4f}',
+        f'"surround_blendL:Gain 2" {wrap_l:.4f}',
+        f'"surround_blendL:Gain 3" {cross_l:.4f}',
+        f'"surround_blendR:Gain 1" {direct_r:.4f}',
+        f'"surround_blendR:Gain 2" {wrap_r:.4f}',
+        f'"surround_blendR:Gain 3" {cross_r:.4f}',
+        f'"surround_elevChestL:Gain" {chest_db:.2f}',
+        f'"surround_elevChestR:Gain" {chest_db:.2f}',
+        f'"surround_elevAirL:Gain" {air_db:.2f}',
+        f'"surround_elevAirR:Gain" {air_db:.2f}',
+    ]
+    pod = "{ params = [ " + " ".join(tokens) + " ] }"
+    rc, _, _ = _run(["pw-cli", "s", str(nid), "Props", pod], timeout=1.5)
+    return rc == 0
+
+
+def set_surround_orbit_azimuth(
+    nid: int, az_l: float, az_r: float, elev: float = 14.0
+) -> bool:
+    """Update SOFA spatializer Azimuth/Elevation live for 360-degree 3D orbit."""
+    if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+        return False
+    pod = (
+        "{ params = [ "
+        f'"surround_sofa_l:Azimuth" {az_l:.1f} '
+        f'"surround_sofa_r:Azimuth" {az_r:.1f} '
+        f'"surround_sofa_l:Elevation" {elev:.1f} '
+        f'"surround_sofa_r:Elevation" {elev:.1f} '
+        "] }"
+    )
+    rc, _, _ = _run(["pw-cli", "s", str(nid), "Props", pod], timeout=1.0)
     return rc == 0
 
 

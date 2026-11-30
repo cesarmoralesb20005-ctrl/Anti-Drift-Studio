@@ -1,4 +1,4 @@
-"""Multi-family b7software vector controller visualizer (Xbox, PlayStation, Switch Pro, Joy-Con)."""
+"""Multi-family b7software vector controller visualizer (Xbox, PlayStation, Switch Pro, Joy-Con, Wheel)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,15 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
-from ..config import AXIS_MAX, AntiDriftConfig, TRIGGER_MAX, compute_corrected_stick
+from ..config import (
+    AXIS_MAX,
+    AntiDriftConfig,
+    TRIGGER_MAX,
+    compute_corrected_stick,
+    compute_trigger_output,
+    compute_wheel_pedal,
+    compute_wheel_steering,
+)
 from ..evdev_reader import ControllerState
 from ..macros import short_extra_badge
 
@@ -109,6 +117,22 @@ _SPECS: dict[str, _ControllerLayoutSpec] = {
         trigger_labels=("ZL", "ZR"),
         bumper_labels=("L", "R"),
     ),
+    "wheel": _ControllerLayoutSpec(
+        family="wheel",
+        l_stick=QPointF(300.0, 212.0),
+        r_stick=QPointF(300.0, 212.0),
+        dpad=QPointF(220.0, 212.0),
+        face_center=QPointF(378.0, 212.0),
+        guide=QPointF(300.0, 198.0),
+        view=QPointF(262.0, 258.0),
+        menu=QPointF(338.0, 258.0),
+        lb_rect=QRectF(80, 174, 58, 72),
+        rb_rect=QRectF(462, 174, 58, 72),
+        lt_rect=QRectF(168, 404, 118, 42),
+        rt_rect=QRectF(314, 404, 118, 42),
+        trigger_labels=("Freno", "Gas"),
+        bumper_labels=("L-", "R+"),
+    ),
 }
 
 
@@ -131,7 +155,7 @@ class ControllerWidget(QWidget):
         self._drag_target: str | None = None
 
     def set_family_override(self, family: str | None) -> None:
-        """Force preview family ('xbox'|'playstation'|'nintendo_pro'|'joycon') or None for Auto."""
+        """Force preview family ('xbox'|'playstation'|'nintendo_pro'|'joycon'|'wheel') or None."""
         self._family_override = family if family in _SPECS else None
         self.update()
 
@@ -191,7 +215,7 @@ class ControllerWidget(QWidget):
 
     def _face_buttons(self, spec: _ControllerLayoutSpec) -> dict[str, tuple[QPointF, str, QColor]]:
         cx, cy = spec.face_center.x(), spec.face_center.y()
-        d = 31.0 if spec.family == "joycon" else 34.0
+        d = 31.0 if spec.family in ("joycon", "wheel") else 34.0
         pos = {
             "Y": QPointF(cx, cy - d),
             "B": QPointF(cx + d, cy),
@@ -224,28 +248,68 @@ class ControllerWidget(QWidget):
     def _emit_sim(self) -> None:
         if not self._simulator_enabled:
             return
-        ox_l, oy_l = compute_corrected_stick(
-            self._state.raw_lx,
-            self._state.raw_ly,
-            self._config.center_lx,
-            self._config.center_ly,
-            self._config.dz_l,
-            self._config.response_curve,
-            self._config.dz_mode,
-            self._config.outer_comp_l,
-        )
-        ox_r, oy_r = compute_corrected_stick(
-            self._state.raw_rx,
-            self._state.raw_ry,
-            self._config.center_rx,
-            self._config.center_ry,
-            self._config.dz_r,
-            self._config.response_curve,
-            self._config.dz_mode,
-            self._config.outer_comp_r,
-        )
-        self._state.out_lx, self._state.out_ly = ox_l, oy_l
-        self._state.out_rx, self._state.out_ry = ox_r, oy_r
+        if self.active_family() == "wheel":
+            self._state.out_lx = compute_wheel_steering(
+                self._state.raw_lx,
+                self._config.center_lx,
+                self._config.wheel_steer_dz,
+                self._config.wheel_steer_sat,
+                self._config.wheel_linearity,
+            )
+            self._state.out_ly = 0
+            self._state.out_rx = 0
+            self._state.out_ry = 0
+            self._state.lt = compute_wheel_pedal(
+                self._state.raw_lt,
+                self._config.wheel_dz_brake,
+                self._config.wheel_max_brake,
+                self._config.wheel_invert_brake,
+                self._config.hair_trigger,
+            )
+            self._state.rt = compute_wheel_pedal(
+                self._state.raw_rt,
+                self._config.wheel_dz_gas,
+                self._config.wheel_max_gas,
+                self._config.wheel_invert_gas,
+                self._config.hair_trigger,
+            )
+        else:
+            ox_l, oy_l = compute_corrected_stick(
+                self._state.raw_lx,
+                self._state.raw_ly,
+                self._config.center_lx,
+                self._config.center_ly,
+                self._config.dz_l,
+                self._config.response_curve,
+                self._config.dz_mode,
+                self._config.outer_comp_l,
+            )
+            ox_r, oy_r = compute_corrected_stick(
+                self._state.raw_rx,
+                self._state.raw_ry,
+                self._config.center_rx,
+                self._config.center_ry,
+                self._config.dz_r,
+                self._config.response_curve,
+                self._config.dz_mode,
+                self._config.outer_comp_r,
+            )
+            self._state.out_lx, self._state.out_ly = ox_l, oy_l
+            self._state.out_rx, self._state.out_ry = ox_r, oy_r
+            self._state.lt = compute_trigger_output(
+                self._state.raw_lt,
+                self._config.lt_dz,
+                self._config.lt_max,
+                self._config.lt_curve,
+                self._config.hair_trigger,
+            )
+            self._state.rt = compute_trigger_output(
+                self._state.raw_rt,
+                self._config.rt_dz,
+                self._config.rt_max,
+                self._config.rt_curve,
+                self._config.hair_trigger,
+            )
         self.update()
         self.simulated_state_changed.emit(self._state)
 
@@ -277,16 +341,17 @@ class ControllerWidget(QWidget):
         p = self._widget_to_logical(event.position())
         self._drag_target = None
 
-        for tag, center in (("L", spec.l_stick), ("R", spec.r_stick)):
-            if math.hypot(p.x() - center.x(), p.y() - center.y()) <= 44.0:
-                if event.button() == Qt.RightButton:
-                    key = "LS" if tag == "L" else "RS"
-                    self._state.buttons[key] = not self._state.buttons[key]
-                    self._emit_sim()
+        if spec.family != "wheel":
+            for tag, center in (("L", spec.l_stick), ("R", spec.r_stick)):
+                if math.hypot(p.x() - center.x(), p.y() - center.y()) <= 44.0:
+                    if event.button() == Qt.RightButton:
+                        key = "LS" if tag == "L" else "RS"
+                        self._state.buttons[key] = not self._state.buttons[key]
+                        self._emit_sim()
+                        return
+                    self._drag_target = tag
+                    self._update_sim_stick(tag, p)
                     return
-                self._drag_target = tag
-                self._update_sim_stick(tag, p)
-                return
 
         hit_targets = [
             ("GUIDE", spec.guide, 19.0),
@@ -312,13 +377,19 @@ class ControllerWidget(QWidget):
             return
 
         if spec.lt_rect.adjusted(-4, -4, 4, 4).contains(p):
-            self._state.lt = TRIGGER_MAX if self._state.lt < 500 else 0
+            self._state.raw_lt = TRIGGER_MAX if self._state.raw_lt < 500 else 0
             self._emit_sim()
             return
         if spec.rt_rect.adjusted(-4, -4, 4, 4).contains(p):
-            self._state.rt = TRIGGER_MAX if self._state.rt < 500 else 0
+            self._state.raw_rt = TRIGGER_MAX if self._state.raw_rt < 500 else 0
             self._emit_sim()
             return
+
+        if spec.family == "wheel" and self._config.wheel_handbrake_enabled:
+            if QRectF(18, 126, 46, 152).contains(p):
+                self._state.handbrake = TRIGGER_MAX if self._state.handbrake < 500 else 0
+                self._emit_sim()
+                return
 
         if spec.share is not None:
             s_rect = QRectF(spec.share.x() - 13.0, spec.share.y() - 11.0, 26.0, 22.0)
@@ -343,15 +414,25 @@ class ControllerWidget(QWidget):
             self._state.hat_x = -1 if dx < -13 else (1 if dx > 13 else 0)
             self._state.hat_y = -1 if dy < -13 else (1 if dy > 13 else 0)
             self._emit_sim()
+            return
+
+        if spec.family == "wheel":
+            wheel_r = math.hypot(p.x() - 300.0, p.y() - 212.0)
+            if wheel_r <= 172.0:
+                self._drag_target = "WHEEL"
+                self._update_sim_wheel(p)
 
     def mouseMoveEvent(self, event) -> None:
-        if self._simulator_enabled and self._drag_target in ("L", "R"):
+        if self._simulator_enabled and self._drag_target in ("L", "R", "WHEEL"):
             p = self._widget_to_logical(event.position())
-            self._update_sim_stick(self._drag_target, p)
+            if self._drag_target == "WHEEL":
+                self._update_sim_wheel(p)
+            else:
+                self._update_sim_stick(self._drag_target, p)
 
     def mouseReleaseEvent(self, event) -> None:
-        if self._simulator_enabled and self._drag_target in ("L", "R"):
-            if self._drag_target == "L":
+        if self._simulator_enabled and self._drag_target in ("L", "R", "WHEEL"):
+            if self._drag_target in ("L", "WHEEL"):
                 self._state.raw_lx = self._config.center_lx
                 self._state.raw_ly = self._config.center_ly
             else:
@@ -359,6 +440,12 @@ class ControllerWidget(QWidget):
                 self._state.raw_ry = self._config.center_ry
             self._drag_target = None
             self._emit_sim()
+
+    def _update_sim_wheel(self, p: QPointF) -> None:
+        nx = max(-1.0, min(1.0, (p.x() - 300.0) / 145.0))
+        self._state.raw_lx = round(nx * AXIS_MAX)
+        self._state.raw_ly = 0
+        self._emit_sim()
 
     def _update_sim_stick(self, tag: str, p: QPointF) -> None:
         spec = self._layout_spec()
@@ -388,36 +475,43 @@ class ControllerWidget(QWidget):
         self._draw_center_cluster(painter, spec)
         self._draw_dpad(painter, spec)
         self._draw_face_buttons(painter, spec)
-        self._draw_stick(
-            painter,
-            spec.l_stick,
-            "L",
-            self._state.raw_lx,
-            self._state.raw_ly,
-            self._state.out_lx,
-            self._state.out_ly,
-            self._config.dz_l,
-            self._state.buttons.get("LS", False),
-        )
-        self._draw_stick(
-            painter,
-            spec.r_stick,
-            "R",
-            self._state.raw_rx,
-            self._state.raw_ry,
-            self._state.out_rx,
-            self._state.out_ry,
-            self._config.dz_r,
-            self._state.buttons.get("RS", False),
-        )
+        if spec.family != "wheel":
+            self._draw_stick(
+                painter,
+                spec.l_stick,
+                "L",
+                self._state.raw_lx,
+                self._state.raw_ly,
+                self._state.out_lx,
+                self._state.out_ly,
+                self._config.dz_l,
+                self._state.buttons.get("LS", False),
+            )
+            self._draw_stick(
+                painter,
+                spec.r_stick,
+                "R",
+                self._state.raw_rx,
+                self._state.raw_ry,
+                self._state.out_rx,
+                self._state.out_ry,
+                self._config.dz_r,
+                self._state.buttons.get("RS", False),
+            )
         self._draw_extra_buttons(painter)
+        self._draw_battery_badge(painter)
 
     def _draw_triggers_and_bumpers(
         self, p: QPainter, spec: _ControllerLayoutSpec
     ) -> None:
-        for label, val, rect in (
-            (spec.trigger_labels[0], self._state.lt, spec.lt_rect),
-            (spec.trigger_labels[1], self._state.rt, spec.rt_rect),
+        caps = (
+            (1.0, 1.0)
+            if spec.family == "wheel"
+            else (self._config.lt_max, self._config.rt_max)
+        )
+        for label, val, rect, cap in (
+            (spec.trigger_labels[0], self._state.lt, spec.lt_rect, caps[0]),
+            (spec.trigger_labels[1], self._state.rt, spec.rt_rect, caps[1]),
         ):
             frac = max(0.0, min(1.0, float(val) / float(TRIGGER_MAX)))
             p.setPen(QPen(QColor("#1E2630"), 1.3))
@@ -436,9 +530,20 @@ class ControllerWidget(QWidget):
                 p.setBrush(QColor("#059669"))
                 p.drawRoundedRect(fill_rect, 5, 5)
 
+            if cap < 0.99:
+                cap_y = rect.bottom() - rect.height() * max(0.10, cap)
+                p.setPen(QPen(QColor("#F59E0B"), 1.6, Qt.DashLine))
+                p.drawLine(
+                    QPointF(rect.left() + 3.0, cap_y),
+                    QPointF(rect.right() - 3.0, cap_y),
+                )
+                txt = f"{label} {round(frac * 100)}/{round(cap * 100)}%"
+            else:
+                txt = f"{label} {round(frac * 100)}%"
+
             p.setPen(QColor("#F8FAFC") if frac > 0.25 else QColor("#94A3B8"))
-            p.setFont(QFont("JetBrains Mono", 9, QFont.Bold))
-            p.drawText(rect, Qt.AlignCenter, f"{label} {round(frac * 100)}%")
+            p.setFont(QFont("JetBrains Mono", 8.5 if cap < 0.99 else 9.0, QFont.Bold))
+            p.drawText(rect, Qt.AlignCenter, txt)
 
         for label, pressed, rect in (
             (spec.bumper_labels[0], self._state.buttons.get("LB", False), spec.lb_rect),
@@ -512,7 +617,159 @@ class ControllerWidget(QWidget):
         b.closeSubpath()
         return b
 
+    def _draw_wheel_shell(self, p: QPainter, _spec: _ControllerLayoutSpec) -> None:
+        cx, cy = 300.0, 212.0
+        half_deg = max(90.0, float(self._config.wheel_rotation_deg) * 0.5)
+        raw_norm = max(-1.0, min(1.0, float(self._state.raw_lx) / float(AXIS_MAX)))
+        out_norm = max(-1.0, min(1.0, float(self._state.out_lx) / float(AXIS_MAX)))
+        raw_deg = raw_norm * half_deg
+        out_deg = out_norm * half_deg
+
+        # Top telemetry arc & degree readout
+        p.setPen(QColor("#94A3B8"))
+        p.setFont(QFont("JetBrains Mono", 10, QFont.Bold))
+        sign_str = "+" if out_deg >= 0.5 else ""
+        p.drawText(
+            QRectF(170, 12, 260, 26),
+            Qt.AlignCenter,
+            f"GIRO {sign_str}{out_deg:.0f}°  ({self._config.wheel_rotation_deg}°)",
+        )
+
+        # Steering deadzone arc indicator above rim
+        dz_deg = self._config.wheel_steer_dz * half_deg
+        if dz_deg > 0.5:
+            p.setPen(QPen(QColor(16, 185, 129, 135), 4.0, Qt.SolidLine, Qt.RoundCap))
+            p.setBrush(Qt.NoBrush)
+            p.drawArc(
+                QRectF(cx - 166, cy - 166, 332, 332),
+                int((90.0 - dz_deg) * 16),
+                int((2.0 * dz_deg) * 16),
+            )
+
+        # Drop shadow under wheel
+        p.save()
+        p.translate(0, 6)
+        p.setPen(QPen(QColor(0, 0, 0, 95), 32.0))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QPointF(cx, cy), 138.0, 138.0)
+        p.restore()
+
+        # Center hub + 3 Ferrari/GT spokes
+        spokes = QPainterPath()
+        spokes.addRoundedRect(QRectF(cx - 126, cy - 42, 252, 84), 22, 22)
+        spokes.addRoundedRect(QRectF(cx - 42, cy + 12, 84, 122), 18, 18)
+        hub_grad = QLinearGradient(cx, cy - 45, cx, cy + 135)
+        hub_grad.setColorAt(0.0, QColor("#18202A"))
+        hub_grad.setColorAt(1.0, QColor("#0B0E12"))
+        p.setPen(QPen(QColor("#2A3544"), 1.6))
+        p.setBrush(hub_grad)
+        p.drawPath(spokes)
+
+        # Rotated outer steering rim & top 12-o'clock center marker
+        p.save()
+        p.translate(cx, cy)
+        p.rotate(out_deg)
+        p.setPen(QPen(QColor("#11161C"), 30.0))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QPointF(0, 0), 138.0, 138.0)
+
+        p.setPen(QPen(QColor("#2A3544"), 2.0))
+        p.drawEllipse(QPointF(0, 0), 153.0, 153.0)
+        p.drawEllipse(QPointF(0, 0), 123.0, 123.0)
+
+        # Racing top-center stripe (turns green/emerald while turning, crimson at rest)
+        stripe_col = QColor("#10B981") if abs(out_norm) > 0.015 else QColor("#EF4444")
+        p.setPen(Qt.NoPen)
+        p.setBrush(stripe_col)
+        p.drawRoundedRect(QRectF(-7.0, -153.0, 14.0, 30.0), 4, 4)
+        p.restore()
+
+        # Raw ghost needle vs clean active needle at top rim reference
+        if self._state.mode != "disconnected":
+            raw_rad = math.radians(raw_deg - 90.0)
+            out_rad = math.radians(out_deg - 90.0)
+            p.setPen(QPen(QColor(244, 63, 94, 165), 2.5, Qt.DashLine))
+            p.drawLine(
+                QPointF(cx + 124.0 * math.cos(raw_rad), cy + 124.0 * math.sin(raw_rad)),
+                QPointF(cx + 165.0 * math.cos(raw_rad), cy + 165.0 * math.sin(raw_rad)),
+            )
+            p.setPen(QPen(QColor("#34D399"), 3.0))
+            p.drawLine(
+                QPointF(cx + 122.0 * math.cos(out_rad), cy + 122.0 * math.sin(out_rad)),
+                QPointF(cx + 168.0 * math.cos(out_rad), cy + 168.0 * math.sin(out_rad)),
+            )
+
+        # Handbrake vertical lever gauge (left side)
+        if self._config.wheel_handbrake_enabled:
+            hb_rect = QRectF(20, 130, 42, 144)
+            hb_frac = max(0.0, min(1.0, float(self._state.handbrake) / float(TRIGGER_MAX)))
+            hb_active = hb_frac >= self._config.wheel_handbrake_dz
+            p.setPen(QPen(QColor("#F59E0B") if hb_active else QColor("#242E3A"), 1.4))
+            p.setBrush(QColor("#07090C"))
+            p.drawRoundedRect(hb_rect, 7, 7)
+            if hb_frac > 0.01:
+                fh = hb_rect.height() * hb_frac
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor("#F59E0B") if hb_active else QColor("#059669"))
+                p.drawRoundedRect(
+                    QRectF(hb_rect.left() + 3, hb_rect.bottom() - fh + 3, hb_rect.width() - 6, max(4.0, fh - 6)),
+                    5,
+                    5,
+                )
+            dz_y = hb_rect.bottom() - hb_rect.height() * self._config.wheel_handbrake_dz
+            p.setPen(QPen(QColor("#EF4444"), 1.2, Qt.DashLine))
+            p.drawLine(QPointF(hb_rect.left() + 3, dz_y), QPointF(hb_rect.right() - 3, dz_y))
+            p.setPen(QColor("#F8FAFC") if hb_active else QColor("#94A3B8"))
+            p.setFont(QFont("JetBrains Mono", 7.5, QFont.Bold))
+            p.drawText(QRectF(12, 108, 58, 18), Qt.AlignCenter, "F.MANO")
+            p.drawText(hb_rect, Qt.AlignCenter, f"{round(hb_frac * 100)}%")
+
+        # Shifter / Gearbox panel (right side)
+        smode = self._config.wheel_shifter_mode
+        if smode != "none":
+            sh_rect = QRectF(534, 136, 52, 134)
+            shift_on = self._state.buttons.get("LB", False) or self._state.buttons.get("RB", False)
+            p.setPen(QPen(QColor("#10B981") if shift_on else QColor("#242E3A"), 1.4))
+            p.setBrush(QColor("#090D12"))
+            p.drawRoundedRect(sh_rect, 8, 8)
+            p.setPen(QColor("#94A3B8"))
+            p.setFont(QFont("JetBrains Mono", 7.5, QFont.Bold))
+            mode_lbl = {"paddles": "LEVAS", "sequential": "SEQ", "h_shifter": "H-GATE"}.get(smode, "CAJA")
+            p.drawText(QRectF(528, 114, 64, 18), Qt.AlignCenter, mode_lbl)
+            gear_txt = self._state.shifter_gear or (
+                "▼" if self._state.buttons.get("LB") else ("▲" if self._state.buttons.get("RB") else "N")
+            )
+            p.setPen(QColor("#34D399") if (shift_on or self._state.shifter_gear) else QColor("#E2E8F0"))
+            p.setFont(QFont("JetBrains Mono", 18, QFont.Bold))
+            p.drawText(QRectF(534, 152, 52, 68), Qt.AlignCenter, gear_txt)
+            p.setPen(QColor("#64748B"))
+            p.setFont(QFont("JetBrains Mono", 7.5, QFont.Bold))
+            p.drawText(
+                QRectF(534, 230, 52, 26),
+                Qt.AlignCenter,
+                f"{self._config.wheel_shifter_down_btn}/{self._config.wheel_shifter_up_btn}",
+            )
+
+        # Optional Clutch mini gauge when clutch enabled or active
+        if self._config.wheel_clutch_mode != "none" or self._state.clutch > 10:
+            cl_rect = QRectF(52, 404, 96, 42)
+            cfrac = max(0.0, min(1.0, float(self._state.clutch) / float(TRIGGER_MAX)))
+            p.setPen(QPen(QColor("#1E2630"), 1.3))
+            p.setBrush(QColor("#07090C"))
+            p.drawRoundedRect(cl_rect, 7, 7)
+            if cfrac > 0.01:
+                fh = cl_rect.height() * cfrac
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor("#38BDF8"))
+                p.drawRoundedRect(QRectF(cl_rect.left() + 2, cl_rect.bottom() - fh + 2, cl_rect.width() - 4, max(4.0, fh - 4)), 5, 5)
+            p.setPen(QColor("#F8FAFC") if cfrac > 0.25 else QColor("#94A3B8"))
+            p.setFont(QFont("JetBrains Mono", 8.5, QFont.Bold))
+            p.drawText(cl_rect, Qt.AlignCenter, f"Embr {round(cfrac * 100)}%")
+
     def _draw_shell(self, p: QPainter, spec: _ControllerLayoutSpec) -> None:
+        if spec.family == "wheel":
+            self._draw_wheel_shell(p, spec)
+            return
         if spec.family == "joycon":
             self._draw_joycon_shell(p)
             return
@@ -665,6 +922,10 @@ class ControllerWidget(QWidget):
             p.setPen(QColor("#FFFFFF") if g_pressed else QColor("#94A3B8"))
             p.setFont(QFont("JetBrains Mono", 8, QFont.Bold))
             p.drawText(QRectF(gc.x() - 14, gc.y() - 10, 28, 20), Qt.AlignCenter, "PS")
+        elif spec.family == "wheel":
+            p.setPen(QColor("#FFFFFF") if g_pressed else QColor("#EF4444"))
+            p.setFont(QFont("JetBrains Mono", 8.5, QFont.Bold))
+            p.drawText(QRectF(gc.x() - 14, gc.y() - 10, 28, 20), Qt.AlignCenter, "GT")
         else:
             # Nintendo Home icon
             p.setPen(QColor("#FFFFFF") if g_pressed else QColor("#94A3B8"))
@@ -674,7 +935,7 @@ class ControllerWidget(QWidget):
         # View/Menu (or Create/Options, -/+)
         labels = (
             ("⧉", "☰")
-            if spec.family in ("xbox", "playstation")
+            if spec.family in ("xbox", "playstation", "wheel")
             else ("−", "+")
         )
         for key, center, symbol in (
@@ -969,3 +1230,71 @@ class ControllerWidget(QWidget):
             p.setPen(QColor("#FFFFFF") if pressed else QColor("#94A3B8"))
             p.setFont(QFont("JetBrains Mono", 8.5, QFont.Bold))
             p.drawText(rect, Qt.AlignCenter, short_extra_badge(code))
+
+    def _draw_battery_badge(self, p: QPainter) -> None:
+        lvl = self._state.battery_level
+        chg = bool(self._state.battery_charging)
+        if lvl is None and not chg:
+            return
+        pct = max(0, min(100, int(lvl))) if lvl is not None else None
+        pill_w = (136.0 if pct is not None else 108.0) if chg else 82.0
+        pill_x = (self.LOGICAL_W - pill_w) * 0.5
+        pill = QRectF(pill_x, 18.0, pill_w, 24.0)
+        p.setPen(QPen(QColor("#38BDF8") if chg else QColor("#242E3A"), 1.2))
+        p.setBrush(QColor("#10141A"))
+        p.drawRoundedRect(pill, 6, 6)
+
+        if chg:
+            fill_col = QColor("#38BDF8")
+        elif pct is not None and pct >= 50:
+            fill_col = QColor("#10B981")
+        elif pct is not None and pct >= 20:
+            fill_col = QColor("#F59E0B")
+        else:
+            fill_col = QColor("#EF4444")
+
+        # Battery body + terminal nub
+        bx = pill_x + 8.0
+        by, bw, bh = 24.0, 22.0, 12.0
+        p.setPen(QPen(QColor("#94A3B8"), 1.2))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(bx, by, bw, bh), 2.5, 2.5)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#94A3B8"))
+        p.drawRoundedRect(QRectF(bx + bw + 0.5, by + 3.5, 2.5, 5.0), 1.0, 1.0)
+
+        fill_pct = pct if pct is not None else 60
+        inner_w = max(0.0, (bw - 4.0) * (fill_pct / 100.0))
+        if inner_w > 0.5:
+            p.setBrush(fill_col)
+            p.drawRoundedRect(QRectF(bx + 2.0, by + 2.0, inner_w, bh - 4.0), 1.2, 1.2)
+
+        if chg:
+            # Vector lightning bolt next to the battery icon
+            lx = bx + bw + 7.0
+            bolt = QPolygonF(
+                [
+                    QPointF(lx + 4.5, by - 0.5),
+                    QPointF(lx + 0.5, by + 6.5),
+                    QPointF(lx + 4.0, by + 6.5),
+                    QPointF(lx + 2.5, by + 12.5),
+                    QPointF(lx + 7.5, by + 5.0),
+                    QPointF(lx + 4.0, by + 5.0),
+                ]
+            )
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#FACC15"))
+            p.drawPolygon(bolt)
+
+            p.setPen(QColor("#BAE6FD"))
+            p.setFont(QFont("JetBrains Mono", 8.0, QFont.Bold))
+            chg_txt = f"{pct}% Cargando" if pct is not None else "Cargando"
+            p.drawText(
+                QRectF(lx + 9.0, 18.0, pill_x + pill_w - (lx + 11.0), 24.0),
+                Qt.AlignCenter,
+                chg_txt,
+            )
+        else:
+            p.setPen(QColor("#E2E8F0"))
+            p.setFont(QFont("JetBrains Mono", 8.5, QFont.Bold))
+            p.drawText(QRectF(bx + bw + 6.0, 18.0, 44.0, 24.0), Qt.AlignCenter, f"{pct}%")

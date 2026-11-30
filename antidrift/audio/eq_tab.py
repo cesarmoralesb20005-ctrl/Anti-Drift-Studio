@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import array
 import math
 import os
 import shutil
@@ -36,6 +37,7 @@ from ..widgets.fit_scroll import FitWidthScrollArea
 from .eq_backend import (
     AudioAppStream,
     AudioSinkInfo,
+    _find_eq_pipewire_node_id,
     get_active_sink_info,
     list_physical_sinks,
     list_sink_inputs,
@@ -43,6 +45,8 @@ from .eq_backend import (
     set_sink_input_volume,
     set_sink_mute,
     set_sink_volume_and_balance,
+    set_surround_orbit_3d,
+    set_surround_orbit_azimuth,
     start_or_update_eq,
 )
 from .eq_config import (
@@ -62,6 +66,7 @@ from .eq_config import (
 _QUICK_PRESETS: tuple[tuple[str, str], ...] = (
     ("Plano (Neutro)", "Plano"),
     ("Gaming / Pasos FPS", "Pasos FPS"),
+    ("Motores / Racing", "Motores"),
     ("Graves Potentes", "Graves+"),
     ("Voces y Discord", "Voces"),
     ("Música (V-Shape)", "Música"),
@@ -373,6 +378,78 @@ class _AudioEventThread(QThread):
             self._proc = None
 
 
+class _BeatOrbitThread(QThread):
+    """Lightweight real-time RMS/beat envelope follower on antidrift_eq_sink.monitor."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._stop_requested = False
+        self._proc: subprocess.Popen[bytes] | None = None
+        self.current_step_deg: float = 2.5
+        self.has_signal: bool = False
+
+    def stop(self) -> None:
+        self._stop_requested = True
+        if self._proc is not None and self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+            except OSError:
+                pass
+        self.wait(1000)
+
+    def run(self) -> None:
+        if not shutil.which("parec"):
+            return
+        try:
+            self._proc = subprocess.Popen(
+                [
+                    "parec",
+                    "--raw",
+                    "--format=s16le",
+                    "--channels=1",
+                    "--rate=16000",
+                    "--latency-msec=30",
+                    "-d",
+                    "antidrift_eq_sink.monitor",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+            assert self._proc.stdout is not None
+            avg_rms = 0.02
+            chunk_bytes = 1024  # 512 mono samples @ 16kHz (~32 ms)
+            while not self._stop_requested:
+                chunk = self._proc.stdout.read(chunk_bytes)
+                if not chunk or len(chunk) < 4:
+                    break
+                samples = array.array("h")
+                samples.frombytes(chunk[: len(chunk) - (len(chunk) & 1)])
+                n = len(samples)
+                if n == 0:
+                    continue
+                sq = 0
+                for s in samples:
+                    sq += s * s
+                rms = math.sqrt(sq / n) / 32768.0
+                self.has_signal = True
+                if rms < 0.002:
+                    target_step = 0.0
+                else:
+                    avg_rms = 0.92 * avg_rms + 0.08 * rms
+                    beat = min(2.6, rms / max(avg_rms, 0.008))
+                    target_step = 0.9 + 3.4 * (beat ** 1.5)
+                self.current_step_deg = 0.72 * self.current_step_deg + 0.28 * target_step
+        except OSError:
+            pass
+        finally:
+            if self._proc is not None and self._proc.poll() is None:
+                try:
+                    self._proc.terminate()
+                except OSError:
+                    pass
+            self._proc = None
+
+
 class EqTabWidget(QWidget):
     """Friendly system sound controller and 10-band PipeWire Equalizer studio."""
 
@@ -395,6 +472,13 @@ class EqTabWidget(QWidget):
         self._live_timer.setSingleShot(True)
         self._live_timer.setInterval(45)
         self._live_timer.timeout.connect(self._flush_live_eq_params)
+
+        self._orbit_angle_deg: float = 0.0
+        self._orbit_nid: int | None = None
+        self._beat_thread: _BeatOrbitThread | None = None
+        self._orbit_timer = QTimer(self)
+        self._orbit_timer.setInterval(50)
+        self._orbit_timer.timeout.connect(self._step_surround_orbit)
 
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
@@ -422,6 +506,10 @@ class EqTabWidget(QWidget):
 
     def shutdown(self) -> None:
         """Flush pending equalizer timers and stop audio event watcher cleanly."""
+        self._orbit_timer.stop()
+        if self._beat_thread is not None:
+            self._beat_thread.stop()
+            self._beat_thread = None
         self._mixer_poll_timer.stop()
         self._auto_refresh_timer.stop()
         if self._event_thread is not None:
@@ -565,7 +653,7 @@ class EqTabWidget(QWidget):
         vol_row.addWidget(self._bal_lbl)
         t_lay.addLayout(vol_row)
 
-        self._status_lbl = QLabel("Ecualizador apagado · Pulsa el interruptor para activar.")
+        self._status_lbl = QLabel("Apagado")
         self._status_lbl.setObjectName("MutedNote")
         self._status_lbl.setWordWrap(True)
         t_lay.addWidget(self._status_lbl)
@@ -710,20 +798,24 @@ class EqTabWidget(QWidget):
         s_hdr.addWidget(s_title)
         s_hdr.addStretch(1)
 
+        self._btn_surround = QPushButton("Alrededor 3D: APAGADO")
+        self._btn_surround.setCheckable(True)
+        self._btn_surround.setObjectName("ProtectToggleOff")
+        self._btn_surround.toggled.connect(self._on_surround_enabled_toggled)
+        self._btn_surround.setToolTip(
+            "Hace que los instrumentos rodeen tu cabeza manteniendo la música firme en el mismo lugar."
+        )
+        s_hdr.addWidget(self._btn_surround)
+
         self._btn_stereo = QPushButton("Estéreo: APAGADO")
         self._btn_stereo.setCheckable(True)
         self._btn_stereo.setObjectName("ProtectToggleOff")
         self._btn_stereo.toggled.connect(self._on_stereo_enabled_toggled)
+        self._btn_stereo.setToolTip(
+            "Amplía el escenario estéreo (>250 Hz para mantener graves limpios), excitador de agudos y micro-retardo Haas."
+        )
         s_hdr.addWidget(self._btn_stereo)
         s_lay.addLayout(s_hdr)
-
-        st_desc = QLabel(
-            "Amplía el escenario estéreo extrayendo el canal lateral (>250 Hz para mantener graves limpios), "
-            "excitador de agudos y micro-retardo Haas."
-        )
-        st_desc.setObjectName("MutedNote")
-        st_desc.setWordWrap(True)
-        s_lay.addWidget(st_desc)
 
         st_sl_row = QHBoxLayout()
         st_sl_row.setSpacing(8)
@@ -763,6 +855,71 @@ class EqTabWidget(QWidget):
             pb.clicked.connect(lambda _=False, v=pct: self._apply_stereo_quick_pct(v))
             st_pills.addWidget(pb)
         s_lay.addLayout(st_pills)
+
+        sr_sl_row = QHBoxLayout()
+        sr_sl_row.setSpacing(8)
+        sr_lbl = QLabel("3D Alrededor:")
+        sr_lbl.setObjectName("MutedNote")
+        sr_sl_row.addWidget(sr_lbl)
+        self._surround_slider = _DoubleClickResetSlider(Qt.Horizontal)
+        self._surround_slider.setRange(0, 100)
+        self._surround_slider.setSingleStep(5)
+        self._surround_slider.setValue(50)
+        self._surround_slider.setToolTip(
+            "Intensidad del efecto 3D alrededor de la cabeza (doble clic para volver a 50%)"
+        )
+        self._surround_slider.valueChanged.connect(self._on_surround_intensity_changed)
+        self._surround_slider.reset_requested.connect(lambda: self._surround_slider.setValue(50))
+        sr_sl_row.addWidget(self._surround_slider, 1)
+
+        self._surround_val_lbl = QLabel("50% · 3D")
+        self._surround_val_lbl.setMinimumWidth(145)
+        self._surround_val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self._surround_val_lbl.setStyleSheet(
+            "font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #38BDF8;"
+        )
+        sr_sl_row.addWidget(self._surround_val_lbl)
+        s_lay.addLayout(sr_sl_row)
+
+        sr_spd_row = QHBoxLayout()
+        sr_spd_row.setSpacing(8)
+        spd_lbl = QLabel("Velocidad 3D:")
+        spd_lbl.setObjectName("MutedNote")
+        sr_spd_row.addWidget(spd_lbl)
+        self._surround_speed_slider = _DoubleClickResetSlider(Qt.Horizontal)
+        self._surround_speed_slider.setRange(20, 250)
+        self._surround_speed_slider.setSingleStep(10)
+        self._surround_speed_slider.setValue(100)
+        self._surround_speed_slider.setToolTip(
+            "Velocidad de giro del efecto 3D (doble clic para volver a 1.0x)"
+        )
+        self._surround_speed_slider.valueChanged.connect(self._on_surround_speed_changed)
+        self._surround_speed_slider.reset_requested.connect(
+            lambda: self._surround_speed_slider.setValue(100)
+        )
+        sr_spd_row.addWidget(self._surround_speed_slider, 1)
+
+        self._surround_speed_lbl = QLabel("1.0x")
+        self._surround_speed_lbl.setMinimumWidth(48)
+        self._surround_speed_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self._surround_speed_lbl.setStyleSheet(
+            "font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #38BDF8;"
+        )
+        sr_spd_row.addWidget(self._surround_speed_lbl)
+
+        self._surround_mode_btns: dict[str, QPushButton] = {}
+        for sm_id, sm_lbl, sm_tip in (
+            ("beat", "Al ritmo (Default)", "Toda la canción gira al ritmo de la música"),
+            ("static_vocals", "Voz fija", "La voz se queda al centro y gira el ambiente/instrumentos"),
+        ):
+            mb = QPushButton(sm_lbl)
+            mb.setObjectName("MiniPill")
+            mb.setCheckable(True)
+            mb.setToolTip(sm_tip)
+            mb.clicked.connect(lambda _=False, k=sm_id: self._on_surround_mode_selected(k))
+            self._surround_mode_btns[sm_id] = mb
+            sr_spd_row.addWidget(mb)
+        s_lay.addLayout(sr_spd_row)
         lay.addWidget(st_card)
 
         # ── Card 4: Per-Application Mixer ──
@@ -830,7 +987,13 @@ class EqTabWidget(QWidget):
             self._bal_slider.setValue(int(round(c.balance * 100.0)))
             self._update_balance_label(c.balance)
             self._btn_stereo.setChecked(c.stereo_enabled)
+            self._btn_surround.setChecked(c.surround_enabled)
             self._stereo_slider.setValue(int(round(c.stereo_width * 100.0)))
+            self._surround_slider.setValue(int(round(c.surround_intensity * 100.0)))
+            self._surround_speed_slider.setValue(int(round(c.surround_speed * 100.0)))
+            self._surround_speed_lbl.setText(f"{c.surround_speed:.1f}x")
+            for mk, mb in self._surround_mode_btns.items():
+                mb.setChecked(mk == c.surround_mode)
             self._update_stereo_ui_labels()
 
             for i, g in enumerate(c.band_gains):
@@ -1073,11 +1236,65 @@ class EqTabWidget(QWidget):
         self._btn_stereo.style().unpolish(self._btn_stereo)
         self._btn_stereo.style().polish(self._btn_stereo)
 
+        sr_on = bool(self._config.surround_enabled)
+        self._btn_surround.setText("Alrededor 3D: ACTIVO" if sr_on else "Alrededor 3D: APAGADO")
+        self._btn_surround.setObjectName("ProtectToggleOn" if sr_on else "ProtectToggleOff")
+        self._btn_surround.style().unpolish(self._btn_surround)
+        self._btn_surround.style().polish(self._btn_surround)
+
+        sr_pct = int(round(self._config.surround_intensity * 100.0))
+        self._surround_val_lbl.setText(f"{sr_pct}% · 3D")
+
         pct = int(round(self._config.stereo_width * 100.0))
         st = compute_stereo_dsp_params(True, self._config.stereo_width, bypass=False)
         self._stereo_val_lbl.setText(
             f"{pct}% · {int(st['haas_delay_ms'])} ms · +{st['exciter_16k_db']:.1f} dB"
         )
+        self._sync_orbit_timer()
+
+    def _sync_orbit_timer(self) -> None:
+        if not self._start_background:
+            return
+        want = bool(
+            self._config.enabled
+            and self._config.surround_enabled
+            and not self._config.bypass
+        )
+        if want and not self._orbit_timer.isActive():
+            self._orbit_nid = _find_eq_pipewire_node_id()
+            if self._beat_thread is None:
+                self._beat_thread = _BeatOrbitThread(self)
+                self._beat_thread.start()
+            self._orbit_timer.start()
+        elif not want and self._orbit_timer.isActive():
+            self._orbit_timer.stop()
+            if self._beat_thread is not None:
+                self._beat_thread.stop()
+                self._beat_thread = None
+
+    def _step_surround_orbit(self) -> None:
+        if not self._start_background:
+            self._orbit_timer.stop()
+            return
+        if self._orbit_nid is None:
+            self._orbit_nid = _find_eq_pipewire_node_id()
+            if self._orbit_nid is None:
+                return
+        static_vocals = self._config.surround_mode == "static_vocals"
+        base_step = 2.5
+        if not static_vocals and self._beat_thread is not None and self._beat_thread.has_signal:
+            base_step = self._beat_thread.current_step_deg
+        step = base_step * float(self._config.surround_speed)
+        if step <= 0.05:
+            return
+        self._orbit_angle_deg = (self._orbit_angle_deg + step) % 360.0
+        if not set_surround_orbit_3d(
+            self._orbit_nid,
+            self._orbit_angle_deg,
+            self._config.surround_intensity,
+            static_vocals=static_vocals,
+        ):
+            self._orbit_nid = None
 
     def _on_stereo_enabled_toggled(self, checked: bool) -> None:
         if self._syncing:
@@ -1097,6 +1314,48 @@ class EqTabWidget(QWidget):
             self._apply_backend_full()
             return
         self._schedule_live_update()
+
+    def _on_surround_enabled_toggled(self, checked: bool) -> None:
+        if self._syncing:
+            return
+        self._config.surround_enabled = bool(checked)
+        self._update_stereo_ui_labels()
+        if checked and not self._config.enabled:
+            self._config.enabled = True
+            self._syncing = True
+            try:
+                self._btn_enable.setChecked(True)
+                self._update_enable_button_style()
+            finally:
+                self._syncing = False
+            self._apply_backend_full()
+            return
+        self._schedule_live_update()
+
+    def _on_surround_intensity_changed(self, val: int) -> None:
+        self._config.surround_intensity = round(max(0.0, min(1.0, val / 100.0)), 2)
+        self._update_stereo_ui_labels()
+        if self._syncing:
+            return
+        self._schedule_live_update()
+
+    def _on_surround_speed_changed(self, val: int) -> None:
+        spd = round(max(0.2, min(2.5, val / 100.0)), 2)
+        self._config.surround_speed = spd
+        self._surround_speed_lbl.setText(f"{spd:.1f}x")
+        if self._syncing:
+            return
+        self._save_timer.start()
+
+    def _on_surround_mode_selected(self, mode_id: str) -> None:
+        if self._syncing:
+            return
+        self._config.surround_mode = mode_id if mode_id in ("beat", "static_vocals") else "beat"
+        for mk, mb in self._surround_mode_btns.items():
+            mb.blockSignals(True)
+            mb.setChecked(mk == self._config.surround_mode)
+            mb.blockSignals(False)
+        self._save_timer.start()
 
     def _on_stereo_width_changed(self, val: int) -> None:
         width = round(max(0.0, min(1.0, val / 100.0)), 2)

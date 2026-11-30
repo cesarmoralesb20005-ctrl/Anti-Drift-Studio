@@ -7,6 +7,7 @@ import fcntl
 import os
 import select
 import struct
+import sys
 import threading
 import time
 from collections import deque
@@ -17,9 +18,14 @@ from PySide6.QtCore import QThread, Signal
 
 from .config import (
     AntiDriftConfig,
+    apply_hair_trigger,
     compute_corrected_stick,
+    compute_trigger_output,
+    compute_wheel_pedal,
+    compute_wheel_steering,
     scale_hw_to_i16,
     scale_trig_to_1023,
+    split_combined_pedals,
 )
 
 # Linux evdev constants (64-bit struct input_event)
@@ -36,6 +42,9 @@ ABS_Z = 0x02
 ABS_RX = 0x03
 ABS_RY = 0x04
 ABS_RZ = 0x05
+ABS_THROTTLE = 0x06
+ABS_RUDDER = 0x07
+ABS_WHEEL = 0x08
 ABS_GAS = 0x09
 ABS_BRAKE = 0x0A
 ABS_HAT0X = 0x10
@@ -46,6 +55,8 @@ BTN_TRIGGER = 288
 BTN_SOUTH = 304
 BTN_TL2 = 312
 BTN_TR2 = 313
+BTN_GEAR_DOWN = 336
+BTN_GEAR_UP = 337
 BTN_DPAD_UP = 544
 BTN_DPAD_DOWN = 545
 BTN_DPAD_LEFT = 546
@@ -53,9 +64,15 @@ BTN_DPAD_RIGHT = 547
 
 EVIOCGABS_BASE = 0x80184540
 KEY_BUF_LEN = 96
+EVIOCGNAME_256 = 0x80004506 | (256 << 16)
 EVIOCGKEY_96 = 0x80004518 | (KEY_BUF_LEN << 16)
 EVIOCGBIT_KEY_96 = 0x80004521 | (KEY_BUF_LEN << 16)
 EVIOCGBIT_ABS_8 = 0x80004523 | (8 << 16)
+
+WHEEL_SHIFTER_MAP: dict[int, str] = {
+    BTN_GEAR_DOWN: "LB",
+    BTN_GEAR_UP: "RB",
+}
 
 BUTTON_CODE_MAP: dict[int, str] = {
     304: "A",
@@ -82,6 +99,23 @@ GENERIC_JOY_BUTTON_MAP: dict[int, str] = {
     297: "MENU",
     298: "LS",
     299: "RS",
+    300: "GUIDE",
+}
+
+DS4_HID_BUTTON_MAP: dict[int, str] = {
+    304: "X",
+    305: "A",
+    306: "B",
+    307: "Y",
+    308: "LB",
+    309: "RB",
+    # 310/311 are digital L2/R2 flags fired alongside analog ABS_RX/ABS_RY pedals;
+    # ignoring them keeps pedals from triggering the LB/RB gear paddles.
+    312: "VIEW",
+    313: "MENU",
+    314: "LS",
+    315: "RS",
+    316: "GUIDE",
 }
 
 ALL_BUTTON_NAMES: tuple[str, ...] = tuple(BUTTON_CODE_MAP.values())
@@ -115,8 +149,14 @@ class HardwareAxisMap:
     rt_code: int = ABS_RZ
     dig_lt_code: int = -1
     dig_rt_code: int = -1
+    is_wheel: bool = False
+    combo_pedal_code: int = -1
+    clutch_code: int = -1
+    handbrake_code: int = -1
     use_generic_joy_btns: bool = False
+    use_ds4_hid_btns: bool = False
     use_dpad_btns: bool = False
+    wheel_use_gear_shifters: bool = False
 
     lx_bounds: tuple[int, int] = (-32768, 32767)
     ly_bounds: tuple[int, int] = (-32768, 32767)
@@ -124,6 +164,18 @@ class HardwareAxisMap:
     ry_bounds: tuple[int, int] = (-32768, 32767)
     lt_bounds: tuple[int, int] = (0, 1023)
     rt_bounds: tuple[int, int] = (0, 1023)
+    combo_bounds: tuple[int, int] = (-32768, 32767)
+    clutch_bounds: tuple[int, int] = (0, 1023)
+    handbrake_bounds: tuple[int, int] = (0, 1023)
+
+
+@dataclass
+class SimAuxDeviceInfo:
+    """Metadata for an auxiliary USB Shifter or Handbrake evdev device."""
+
+    path: str
+    name: str
+    kind: str  # "shifter" | "handbrake"
 
 
 @dataclass
@@ -139,13 +191,89 @@ class DetectedDevices:
     connected_count: int = 0
 
 
+_WHEEL_NAME_TOKENS = (
+    "thrustmaster",
+    "t80",
+    "t150",
+    "t248",
+    "t300",
+    "t500",
+    "tmx",
+    "ferrari",
+    "g29",
+    "g920",
+    "g923",
+    "g27",
+    "g25",
+    "driving force",
+    "fanatec",
+    "moza",
+    "simagic",
+    "hori racing",
+    "racing wheel",
+    "steering",
+    "wheel",
+    "volante",
+)
+
+_GAMEPAD_NAME_TOKENS = (
+    "xbox",
+    "x-box",
+    "xinput",
+    "wireless controller",
+    "dualsense",
+    "dualshock",
+    "playstation",
+    "pro controller",
+    "joy-con",
+    "joycon",
+    "nintendo",
+    "gamesir",
+    "8bitdo",
+    "gamepad",
+)
+
+_LOGITECH_WHEEL_PIDS = {
+    "c24f",
+    "c262",
+    "c266",
+    "c26e",
+    "c294",
+    "c295",
+    "c298",
+    "c299",
+    "c29a",
+    "c29b",
+    "c29c",
+}
+
+
+def is_gamepad_device_name(name: str | None) -> bool:
+    """Return True when the device name clearly indicates a standard controller/gamepad."""
+    low = (name or "").lower()
+    return any(tok in low for tok in _GAMEPAD_NAME_TOKENS)
+
+
+def is_wheel_device_name(name: str | None) -> bool:
+    """Return True when the device name clearly indicates a racing wheel."""
+    low = (name or "").lower()
+    return any(tok in low for tok in _WHEEL_NAME_TOKENS)
+
+
 def detect_controller_family(
     name: str | None, vid_pid: str | None
 ) -> str:
-    """Detect controller visual family: 'xbox' | 'playstation' | 'nintendo_pro' | 'joycon'."""
+    """Detect visual family: 'xbox' | 'playstation' | 'nintendo_pro' | 'joycon' | 'wheel'."""
     low = (name or "").lower()
     vp = (vid_pid or "").lower()
-    vid = vp.split(":", 1)[0] if ":" in vp else ""
+    vid, pid = (vp.split(":", 1) + [""])[:2] if ":" in vp else ("", "")
+
+    if (
+        vid in ("044f", "0eb7", "346e")
+        or (vid == "046d" and pid in _LOGITECH_WHEEL_PIDS)
+        or (is_wheel_device_name(low) and not is_gamepad_device_name(low))
+    ):
+        return "wheel"
 
     if vp in ("057e:2006", "057e:2007", "057e:200e") or "joy-con" in low or "joycon" in low:
         return "joycon"
@@ -154,9 +282,9 @@ def detect_controller_family(
     ):
         return "nintendo_pro"
 
-    # Match explicit Xbox names & Xbox vendor IDs BEFORE generic "wireless controller"
-    if vid in ("045e", "0e6f", "24c6", "20d6") or any(
-        k in low for k in ("xbox", "x-box", "xinput")
+    # Match explicit Xbox names & Xbox/GameSir vendor IDs BEFORE generic "wireless controller"
+    if vid in ("045e", "0e6f", "24c6", "20d6", "3537") or any(
+        k in low for k in ("xbox", "x-box", "xinput", "gamesir")
     ):
         return "xbox"
 
@@ -182,7 +310,8 @@ class ControllerState:
     """Real-time hardware and anti-drift virtual controller state."""
 
     mode: str = "disconnected"  # "virtual" | "direct" | "disconnected" | "simulated"
-    controller_family: str = "xbox"  # "xbox" | "playstation" | "nintendo_pro" | "joycon"
+    controller_family: str = "xbox"  # "xbox" | "playstation" | "nintendo_pro" | "joycon" | "wheel"
+    is_wheel: bool = False
     physical_path: str | None = None
     physical_name: str | None = None
     physical_vid_pid: str | None = None
@@ -196,6 +325,8 @@ class ControllerState:
     raw_ly: int = 0
     raw_rx: int = 0
     raw_ry: int = 0
+    raw_lt: int = 0
+    raw_rt: int = 0
 
     out_lx: int = 0
     out_ly: int = 0
@@ -204,12 +335,17 @@ class ControllerState:
 
     lt: int = 0
     rt: int = 0
+    clutch: int = 0
+    handbrake: int = 0
+    shifter_gear: str = ""
     hat_x: int = 0
     hat_y: int = 0
     poll_hz: float = 0.0
     buttons: dict[str, bool] = field(default_factory=empty_buttons)
     extra_buttons: dict[int, bool] = field(default_factory=dict)
     supported_extra_keys: list[int] = field(default_factory=list)
+    battery_level: int | None = None
+    battery_charging: bool = False
 
 
 def _read_sys_text(path: Path) -> str:
@@ -306,6 +442,11 @@ def _score_gamepad(ev_sys: Path) -> ControllerDeviceInfo | None:
         fcntl.ioctl(fd, EVIOCGBIT_ABS_8, abs_bits)
         has_xy = _bit_set(abs_bits, ABS_X) and _bit_set(abs_bits, ABS_Y)
         has_rxry = _bit_set(abs_bits, ABS_RX) and _bit_set(abs_bits, ABS_RY)
+        has_steer = _bit_set(abs_bits, ABS_X) or _bit_set(abs_bits, ABS_WHEEL)
+        has_wheel_pedals = any(
+            _bit_set(abs_bits, code)
+            for code in (ABS_GAS, ABS_BRAKE, ABS_RZ, ABS_Z, ABS_THROTTLE)
+        )
         has_mouse = _bit_set(key_bits, BTN_LEFT)
         has_south = _bit_set(key_bits, BTN_SOUTH)
         has_joy = _bit_set(key_bits, BTN_TRIGGER)
@@ -315,9 +456,26 @@ def _score_gamepad(ev_sys: Path) -> ControllerDeviceInfo | None:
             or _bit_set(key_bits, 317)  # BTN_THUMBL (Joy-Con L)
             or _bit_set(key_bits, 318)  # BTN_THUMBR (Joy-Con R)
         )
-        if not (has_xy or has_rxry) or has_mouse or not (
-            has_south or has_joy or has_dpad_btns or has_joycon_btns
-        ):
+        has_wheel_btns = _bit_set(key_bits, BTN_GEAR_DOWN) or _bit_set(
+            key_bits, BTN_GEAR_UP
+        )
+        wheel_hint = (
+            is_wheel_device_name(name)
+            or _bit_set(abs_bits, ABS_WHEEL)
+            or _bit_set(abs_bits, ABS_GAS)
+            or _bit_set(abs_bits, ABS_BRAKE)
+            or has_wheel_btns
+        )
+        has_axes = (has_xy or has_rxry) or (has_steer and (has_wheel_pedals or wheel_hint))
+        has_btns = (
+            has_south
+            or has_joy
+            or has_dpad_btns
+            or has_joycon_btns
+            or has_wheel_btns
+            or has_wheel_pedals
+        )
+        if not has_axes or has_mouse or not has_btns:
             return None
 
         score = 10
@@ -325,9 +483,11 @@ def _score_gamepad(ev_sys: Path) -> ControllerDeviceInfo | None:
             score += 50
         if has_xy and has_rxry:
             score += 25
+        if wheel_hint:
+            score += 45
         if _bit_set(abs_bits, ABS_HAT0X) or has_dpad_btns:
             score += 15
-        if any(
+        if wheel_hint or any(
             kw in lowered
             for kw in (
                 "xbox",
@@ -356,6 +516,71 @@ def _score_gamepad(ev_sys: Path) -> ControllerDeviceInfo | None:
     return ControllerDeviceInfo(
         path=dev_node, name=name, vid_pid=vid_pid, score=score, stable_id=stable_id
     )
+
+
+def list_sim_aux_devices(
+    exclude_path: str | None = None,
+) -> tuple[list[SimAuxDeviceInfo], list[SimAuxDeviceInfo]]:
+    """Scan connected USB Shifter and Handbrake auxiliary evdev devices."""
+    shifters: list[SimAuxDeviceInfo] = []
+    handbrakes: list[SimAuxDeviceInfo] = []
+    for ev_sys in sorted(Path("/sys/class/input").glob("event*")):
+        dev_node = f"/dev/input/{ev_sys.name}"
+        if exclude_path and dev_node == exclude_path:
+            continue
+        dev_dir = ev_sys / "device"
+        name = _read_sys_text(dev_dir / "name")
+        if not name:
+            continue
+        uevent = _parse_uevent(dev_dir / "uevent")
+        if _is_virtual_sys_device(ev_sys, name, uevent.get("PHYS", "")):
+            continue
+        low = name.lower()
+        if any(
+            bad in low
+            for bad in ("mouse", "touchpad", "keyboard", "motion", "power button", "video bus")
+        ):
+            continue
+        fd = _open_readonly(dev_node)
+        if fd is None:
+            continue
+        try:
+            key_bits = bytearray(KEY_BUF_LEN)
+            abs_bits = bytearray(8)
+            fcntl.ioctl(fd, EVIOCGBIT_KEY_96, key_bits)
+            fcntl.ioctl(fd, EVIOCGBIT_ABS_8, abs_bits)
+            if _bit_set(key_bits, BTN_LEFT) or (
+                _bit_set(key_bits, 30) and _bit_set(key_bits, 28)
+            ):
+                continue
+            abs_cnt = sum(1 for a in range(0, 0x29) if _bit_set(abs_bits, a))
+            joy_cnt = sum(
+                1 for b in list(range(288, 338)) + list(range(704, 724)) if _bit_set(key_bits, b)
+            )
+            has_sticks = (
+                _bit_set(abs_bits, ABS_X)
+                and _bit_set(abs_bits, ABS_Y)
+                and _bit_set(abs_bits, ABS_RX)
+                and _bit_set(abs_bits, ABS_RY)
+            )
+            is_hb_name = any(
+                k in low for k in ("handbrake", "freno", "tss", "heusinkveld")
+            )
+            is_sim_mcu = any(
+                k in low for k in ("arduino", "leonardo", "pro micro", "stm32", "esp32", "sim")
+            )
+            is_sh_name = any(
+                k in low for k in ("shifter", "palanca", "cambio", "th8", "shh", "gear")
+            )
+            if 1 <= abs_cnt <= 3 and joy_cnt <= 4 and (is_hb_name or is_sim_mcu):
+                handbrakes.append(SimAuxDeviceInfo(dev_node, name, "handbrake"))
+            if not has_sticks and joy_cnt >= 2 and (is_sh_name or (abs_cnt == 0 and joy_cnt <= 20)):
+                shifters.append(SimAuxDeviceInfo(dev_node, name, "shifter"))
+        except OSError:
+            continue
+        finally:
+            _safe_close(fd)
+    return shifters, handbrakes
 
 
 def list_physical_controllers() -> list[ControllerDeviceInfo]:
@@ -451,8 +676,18 @@ def read_abs_value(fd: int, axis_code: int) -> int | None:
     return res[0] if res is not None else None
 
 
-def probe_hardware_map(fd: int) -> HardwareAxisMap:
-    """Inspect axis codes, bounds, and trigger/button quirks for any gamepad."""
+def _read_evdev_name(fd: int) -> str:
+    try:
+        buf = bytearray(256)
+        n = fcntl.ioctl(fd, EVIOCGNAME_256, buf)
+        raw = bytes(buf[:n] if n > 0 else buf).split(b"\x00", 1)[0]
+        return raw.decode("utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def probe_hardware_map(fd: int, device_name: str = "") -> HardwareAxisMap:
+    """Inspect axis codes, bounds, and trigger/button/wheel quirks for any device."""
     hm = HardwareAxisMap()
     key_bits = bytearray(KEY_BUF_LEN)
     abs_bits = bytearray(8)
@@ -462,24 +697,135 @@ def probe_hardware_map(fd: int) -> HardwareAxisMap:
     except OSError:
         return hm
 
-    if not (_bit_set(abs_bits, ABS_X) and _bit_set(abs_bits, ABS_Y)):
-        hm.lx_code, hm.ly_code = -1, -1
+    name = device_name or _read_evdev_name(fd)
+    has_x = _bit_set(abs_bits, ABS_X)
+    has_y = _bit_set(abs_bits, ABS_Y)
+    has_wheel_axis = _bit_set(abs_bits, ABS_WHEEL)
+    has_gas = _bit_set(abs_bits, ABS_GAS)
+    has_brake = _bit_set(abs_bits, ABS_BRAKE)
+    has_throttle = _bit_set(abs_bits, ABS_THROTTLE)
+    has_z = _bit_set(abs_bits, ABS_Z)
+    has_rz = _bit_set(abs_bits, ABS_RZ)
+    has_rxry = _bit_set(abs_bits, ABS_RX) and _bit_set(abs_bits, ABS_RY)
+    has_gear_btns = _bit_set(key_bits, BTN_GEAR_DOWN) or _bit_set(key_bits, BTN_GEAR_UP)
+    hm.wheel_use_gear_shifters = has_gear_btns
 
-    if _bit_set(abs_bits, ABS_RX) and _bit_set(abs_bits, ABS_RY):
-        hm.rx_code, hm.ry_code = ABS_RX, ABS_RY
-        hm.lt_code = ABS_Z if _bit_set(abs_bits, ABS_Z) else -1
-        hm.rt_code = ABS_RZ if _bit_set(abs_bits, ABS_RZ) else -1
-    elif _bit_set(abs_bits, ABS_Z) and _bit_set(abs_bits, ABS_RZ):
-        hm.rx_code, hm.ry_code = ABS_Z, ABS_RZ
-        hm.lt_code, hm.rt_code = -1, -1
-    else:
+    # Dual-stick gamepads (especially Xbox Series/One Bluetooth via hid-microsoft) expose
+    # analog triggers as ABS_GAS/ABS_BRAKE alongside two full XY + RXRY thumbsticks.
+    has_dual_sticks = has_x and has_y and has_rxry
+    gamepad_name = is_gamepad_device_name(name)
+    wheel_name = is_wheel_device_name(name) and not gamepad_name
+    pedals_without_dual_sticks = (has_gas or has_brake) and not has_dual_sticks and not gamepad_name
+    no_y_pedals = has_x and not has_y and (has_z or has_rz or has_throttle)
+    hm.is_wheel = bool(
+        (
+            wheel_name
+            or has_wheel_axis
+            or has_gear_btns
+            or pedals_without_dual_sticks
+            or no_y_pedals
+        )
+        and not (has_dual_sticks and not has_wheel_axis and not wheel_name)
+    )
+
+    if hm.is_wheel:
+        hm.lx_code = ABS_WHEEL if has_wheel_axis else (ABS_X if has_x else -1)
+        hm.ly_code = -1
         hm.rx_code, hm.ry_code = -1, -1
         hm.lt_code, hm.rt_code = -1, -1
 
-    if hm.lt_code < 0 and _bit_set(abs_bits, ABS_BRAKE):
-        hm.lt_code = ABS_BRAKE
-    if hm.rt_code < 0 and _bit_set(abs_bits, ABS_GAS):
-        hm.rt_code = ABS_GAS
+        # Thrustmaster T80 PS4 (044f:b668) & DS4 hid-generic wheels expose L2/R2 pedals
+        # on ABS_RX/ABS_RY (0..255, resting near 0) while ABS_Z/ABS_RZ sit idle at ~128.
+        use_rxry_pedals = False
+        if not has_gas and not has_brake and not has_throttle and has_rxry:
+            rx_info = read_abs_info(fd, ABS_RX)
+            ry_info = read_abs_info(fd, ABS_RY)
+            if (
+                rx_info is not None
+                and ry_info is not None
+                and rx_info[1] >= 0
+                and ry_info[1] >= 0
+                and rx_info[2] > rx_info[1]
+                and ry_info[2] > ry_info[1]
+            ):
+                if not (has_z and has_rz):
+                    use_rxry_pedals = True
+                else:
+                    z_info = read_abs_info(fd, ABS_Z)
+                    rz_info = read_abs_info(fd, ABS_RZ)
+                    z_mid = (z_info[1] + z_info[2]) * 0.5 if z_info else 128.0
+                    rz_mid = (rz_info[1] + rz_info[2]) * 0.5 if rz_info else 128.0
+                    rx_rest = rx_info[0] <= rx_info[1] + 12
+                    ry_rest = ry_info[0] <= ry_info[1] + 12
+                    z_center = bool(z_info and abs(z_info[0] - z_mid) <= 16)
+                    rz_center = bool(rz_info and abs(rz_info[0] - rz_mid) <= 16)
+                    if rx_rest and ry_rest and z_center and rz_center:
+                        use_rxry_pedals = True
+
+        if has_gas:
+            hm.rt_code = ABS_GAS
+        elif has_throttle:
+            hm.rt_code = ABS_THROTTLE
+        elif use_rxry_pedals:
+            hm.rt_code = ABS_RY
+        elif has_rz:
+            hm.rt_code = ABS_RZ
+        elif has_z and not has_brake:
+            hm.rt_code = ABS_Z
+
+        if has_brake:
+            hm.lt_code = ABS_BRAKE
+        elif use_rxry_pedals:
+            hm.lt_code = ABS_RX
+        elif has_z and hm.rt_code != ABS_Z:
+            hm.lt_code = ABS_Z
+        elif has_rz and hm.rt_code != ABS_RZ:
+            hm.lt_code = ABS_RZ
+        elif has_y and hm.rt_code >= 0 and hm.rt_code != ABS_Y and not has_rxry:
+            hm.lt_code = ABS_Y
+
+        if has_y and not (has_gas or has_brake or has_throttle or has_z or has_rz or use_rxry_pedals):
+            hm.combo_pedal_code = ABS_Y
+        elif hm.rt_code >= 0 and hm.lt_code < 0:
+            hm.combo_pedal_code = hm.rt_code
+        elif hm.lt_code >= 0 and hm.rt_code < 0:
+            hm.combo_pedal_code = hm.lt_code
+
+        if _bit_set(abs_bits, ABS_RUDDER):
+            hm.handbrake_code = ABS_RUDDER
+        if has_throttle and hm.rt_code != ABS_THROTTLE and hm.lt_code != ABS_THROTTLE:
+            hm.clutch_code = ABS_THROTTLE
+        elif (
+            has_y
+            and hm.lt_code >= 0
+            and hm.rt_code >= 0
+            and hm.lt_code != ABS_Y
+            and hm.rt_code != ABS_Y
+            and not has_rxry
+        ):
+            hm.clutch_code = ABS_Y
+
+        if _bit_set(key_bits, 304) and _bit_set(key_bits, 306) and _bit_set(key_bits, 309):
+            hm.use_ds4_hid_btns = True
+    else:
+        if not (has_x and has_y):
+            hm.lx_code, hm.ly_code = -1, -1
+
+        if has_rxry:
+            hm.rx_code, hm.ry_code = ABS_RX, ABS_RY
+            hm.lt_code = ABS_Z if has_z else -1
+            hm.rt_code = ABS_RZ if has_rz else -1
+        elif has_z and has_rz:
+            hm.rx_code, hm.ry_code = ABS_Z, ABS_RZ
+            hm.lt_code, hm.rt_code = -1, -1
+        else:
+            hm.rx_code, hm.ry_code = -1, -1
+            hm.lt_code, hm.rt_code = -1, -1
+
+        if hm.lt_code < 0 and has_brake:
+            hm.lt_code = ABS_BRAKE
+        if hm.rt_code < 0 and has_gas:
+            hm.rt_code = ABS_GAS
 
     if hm.lt_code < 0 and _bit_set(key_bits, BTN_TL2):
         hm.dig_lt_code = BTN_TL2
@@ -503,6 +849,9 @@ def probe_hardware_map(fd: int) -> HardwareAxisMap:
     hm.ry_bounds = bounds(hm.ry_code, -32768, 32767)
     hm.lt_bounds = bounds(hm.lt_code, 0, 1023)
     hm.rt_bounds = bounds(hm.rt_code, 0, 1023)
+    hm.combo_bounds = bounds(hm.combo_pedal_code, -32768, 32767)
+    hm.clutch_bounds = bounds(hm.clutch_code, 0, 1023)
+    hm.handbrake_bounds = bounds(hm.handbrake_code, 0, 1023)
     return hm
 
 
@@ -520,6 +869,122 @@ def read_supported_extra_keys(fd: int) -> list[int]:
         if _bit_set(buf, code):
             extras.append(code)
     return extras
+
+
+def default_extra_keys_for_device(name: str, vid_pid: str = "") -> list[int]:
+    """Return baseline extra paddle EV_KEY codes for controllers with known rear paddles."""
+    vid = vid_pid.split(":")[0].lower() if vid_pid else ""
+    low = (name or "").lower()
+    if vid == "3537" or "gamesir" in low:
+        return [704, 705]
+    return []
+
+
+def _query_gamesir_battery_hidraw(vid: str) -> tuple[int | None, bool]:
+    """Read-only 0x01 device-info query on GameSir 0xFF7A hidraw node."""
+    if vid != "3537":
+        return None, False
+    sys_hid = Path("/sys/class/hidraw")
+    if not sys_hid.exists():
+        return None, False
+    for hdir in sorted(sys_hid.glob("hidraw*")):
+        dev_dir = hdir / "device"
+        uevent = _read_sys_text(dev_dir / "uevent")
+        if "00003537:" not in uevent.lower():
+            continue
+        try:
+            rdesc = (dev_dir / "report_descriptor").read_bytes()
+        except OSError:
+            continue
+        if b"\x06\x7a\xff" not in rdesc:
+            continue
+        devnode = f"/dev/{hdir.name}"
+        fd = None
+        try:
+            fd = os.open(devnode, os.O_RDWR | os.O_NONBLOCK)
+            os.write(fd, b"\x00\x01" + b"\x00" * 63)
+            deadline = time.monotonic() + 0.15
+            while time.monotonic() < deadline:
+                r, _, _ = select.select([fd], [], [], 0.03)
+                if not r:
+                    continue
+                data = os.read(fd, 64)
+                if len(data) >= 19 and data[0] == 0x01 and data[1] != 0x00:
+                    bat_raw = int(data[18])
+                    if bat_raw == 0xFF:
+                        return None, True
+                    return min(100, bat_raw & 0x7F), bool(bat_raw & 0x80)
+        except OSError:
+            pass
+        finally:
+            if fd is not None:
+                _safe_close(fd)
+    return None, False
+
+
+_CAPACITY_LEVEL_PCT: dict[str, int] = {
+    "full": 100,
+    "high": 75,
+    "normal": 50,
+    "low": 15,
+    "critical": 5,
+}
+
+
+def read_controller_battery(
+    name: str = "",
+    vid_pid: str = "",
+    power_supply_root: Path | None = None,
+) -> tuple[int | None, bool]:
+    """Return (battery_percent, is_charging) from sysfs power_supply or GameSir HID."""
+    vid = vid_pid.split(":")[0].lower() if vid_pid else ""
+    if power_supply_root is None and (vid == "3537" or "gamesir" in (name or "").lower()):
+        lvl, chg = _query_gamesir_battery_hidraw("3537")
+        if lvl is not None or chg:
+            return lvl, chg
+
+    ps_root = power_supply_root or Path("/sys/class/power_supply")
+    if not ps_root.exists():
+        return None, False
+
+    low_name = (name or "").lower()
+    tokens = [t for t in ("xbox", "xpadneo", "microsoft", "sony", "dualsense", "dualshock", "nintendo", "pro controller", "switch") if t in low_name]
+    fallback: tuple[int, bool] | None = None
+
+    for entry in sorted(ps_root.iterdir()):
+        scope = _read_sys_text(entry / "scope").lower()
+        ptype = _read_sys_text(entry / "type").lower()
+        present = _read_sys_text(entry / "present")
+        if ptype != "battery" or (scope and scope != "device") or present == "0":
+            continue
+        status = _read_sys_text(entry / "status").lower()
+        charging = status == "charging"
+
+        pct: int | None = None
+        cap_txt = _read_sys_text(entry / "capacity")
+        if cap_txt.isdigit():
+            pct = max(0, min(100, int(cap_txt)))
+        else:
+            lvl_txt = _read_sys_text(entry / "capacity_level").lower()
+            if lvl_txt in _CAPACITY_LEVEL_PCT:
+                pct = _CAPACITY_LEVEL_PCT[lvl_txt]
+            elif status == "full":
+                pct = 100
+        if pct is None:
+            continue
+
+        model = _read_sys_text(entry / "model_name").lower()
+        ename = entry.name.lower()
+        uevent = _read_sys_text(entry / "uevent").lower()
+        hay = f"{ename} {model} {uevent}"
+        if (vid and vid in hay) or any(t in hay for t in tokens):
+            return pct, charging
+        if fallback is None:
+            fallback = (pct, charging)
+
+    if fallback is not None:
+        return fallback
+    return None, False
 
 
 def read_raw_pressed_codes(fd: int) -> set[int]:
@@ -606,6 +1071,7 @@ class ControllerReaderThread(QThread):
             ry = read_abs_value(fd, hm.ry_code)
             lt = read_abs_value(fd, hm.lt_code)
             rt = read_abs_value(fd, hm.rt_code)
+            combo = read_abs_value(fd, hm.combo_pedal_code)
             if lx is not None:
                 state.raw_lx = scale_hw_to_i16(lx, *hm.lx_bounds)
             if ly is not None:
@@ -615,9 +1081,13 @@ class ControllerReaderThread(QThread):
             if ry is not None:
                 state.raw_ry = scale_hw_to_i16(ry, *hm.ry_bounds)
             if lt is not None:
-                state.lt = scale_trig_to_1023(lt, *hm.lt_bounds)
+                state.raw_lt = scale_trig_to_1023(lt, *hm.lt_bounds)
+                state.lt = state.raw_lt
             if rt is not None:
-                state.rt = scale_trig_to_1023(rt, *hm.rt_bounds)
+                state.raw_rt = scale_trig_to_1023(rt, *hm.rt_bounds)
+                state.rt = state.raw_rt
+            if combo is not None:
+                self._raw_combo_pedal = scale_hw_to_i16(combo, *hm.combo_bounds)
         else:
             for ax, attr in (
                 (ABS_X, "out_lx"),
@@ -650,10 +1120,12 @@ class ControllerReaderThread(QThread):
         if ev_type == EV_KEY:
             if not is_virtual:
                 if ev_code == hm.dig_lt_code:
-                    state.lt = 1023 if ev_val else 0
+                    state.raw_lt = 1023 if ev_val else 0
+                    state.lt = state.raw_lt
                     return
                 if ev_code == hm.dig_rt_code:
-                    state.rt = 1023 if ev_val else 0
+                    state.raw_rt = 1023 if ev_val else 0
+                    state.rt = state.raw_rt
                     return
                 if hm.use_dpad_btns and ev_code in (
                     BTN_DPAD_UP,
@@ -667,10 +1139,17 @@ class ControllerReaderThread(QThread):
                     state.hat_y = dpad_bits[1] - dpad_bits[0]
                     return
             name = (
-                GENERIC_JOY_BUTTON_MAP.get(ev_code)
-                if (not is_virtual and hm.use_generic_joy_btns)
-                else BUTTON_CODE_MAP.get(ev_code)
+                WHEEL_SHIFTER_MAP.get(ev_code)
+                if not is_virtual
+                else None
             )
+            if name is None:
+                if not is_virtual and hm.use_ds4_hid_btns:
+                    name = DS4_HID_BUTTON_MAP.get(ev_code)
+                elif not is_virtual and hm.use_generic_joy_btns:
+                    name = GENERIC_JOY_BUTTON_MAP.get(ev_code)
+                else:
+                    name = BUTTON_CODE_MAP.get(ev_code)
             if name is not None:
                 state.buttons[name] = bool(ev_val)
             return
@@ -694,6 +1173,8 @@ class ControllerReaderThread(QThread):
                 elif ev_code == ABS_RZ:
                     state.rt = ev_val
             else:
+                if hm.combo_pedal_code >= 0 and ev_code == hm.combo_pedal_code:
+                    self._raw_combo_pedal = scale_hw_to_i16(ev_val, *hm.combo_bounds)
                 if ev_code == hm.lx_code:
                     state.raw_lx = scale_hw_to_i16(ev_val, *hm.lx_bounds)
                 elif ev_code == hm.ly_code:
@@ -703,9 +1184,11 @@ class ControllerReaderThread(QThread):
                 elif ev_code == hm.ry_code:
                     state.raw_ry = scale_hw_to_i16(ev_val, *hm.ry_bounds)
                 elif ev_code == hm.lt_code:
-                    state.lt = scale_trig_to_1023(ev_val, *hm.lt_bounds)
+                    state.raw_lt = scale_trig_to_1023(ev_val, *hm.lt_bounds)
+                    state.lt = state.raw_lt
                 elif ev_code == hm.rt_code:
-                    state.rt = scale_trig_to_1023(ev_val, *hm.rt_bounds)
+                    state.raw_rt = scale_trig_to_1023(ev_val, *hm.rt_bounds)
+                    state.rt = state.raw_rt
 
     def _step_calibration(self, state: ControllerState, has_raw_source: bool) -> None:
         with self._lock:
@@ -750,6 +1233,18 @@ class ControllerReaderThread(QThread):
                 )
 
     def run(self) -> None:
+        while not self._stop_requested:
+            try:
+                self._run_poll_loop()
+            except Exception as exc:
+                print(
+                    f"[antidrift] ControllerReaderThread recovered from error: {exc}",
+                    file=sys.stderr,
+                )
+                self.state_updated.emit(ControllerState(mode="disconnected"))
+                time.sleep(0.35)
+
+    def _run_poll_loop(self) -> None:
         stream_fd: int | None = None
         raw_fd: int | None = None
         stream_path: str | None = None
@@ -757,8 +1252,10 @@ class ControllerReaderThread(QThread):
         stream_is_virtual = False
         hm = HardwareAxisMap()
         dpad_bits = [0, 0, 0, 0]
+        self._raw_combo_pedal = 0
         last_discover = 0.0
         last_emit = 0.0
+        last_battery_at = 0.0
         last_virtual_event_at = 0.0
         devices = DetectedDevices()
         state = ControllerState()
@@ -795,11 +1292,14 @@ class ControllerReaderThread(QThread):
                         devices = new_devices
                         hm = HardwareAxisMap()
                         dpad_bits = [0, 0, 0, 0]
+                        self._raw_combo_pedal = 0
 
+                        family = detect_controller_family(
+                            devices.physical_name, devices.physical_vid_pid
+                        )
                         state = ControllerState(
-                            controller_family=detect_controller_family(
-                                devices.physical_name, devices.physical_vid_pid
-                            ),
+                            controller_family=family,
+                            is_wheel=(family == "wheel"),
                             physical_path=devices.physical_path,
                             physical_name=devices.physical_name,
                             physical_vid_pid=devices.physical_vid_pid,
@@ -812,11 +1312,30 @@ class ControllerReaderThread(QThread):
                         if raw_path is not None:
                             raw_fd = _open_readonly(raw_path)
                             if raw_fd is not None:
-                                hm = probe_hardware_map(raw_fd)
-                                state.supported_extra_keys = read_supported_extra_keys(
-                                    raw_fd
-                                )
+                                hm = probe_hardware_map(raw_fd, devices.physical_name or "")
+                                if hm.is_wheel:
+                                    state.is_wheel = True
+                                    state.controller_family = "wheel"
+                                detected_extras = read_supported_extra_keys(raw_fd)
+                                for extra_code in default_extra_keys_for_device(
+                                    devices.physical_name or "",
+                                    devices.physical_vid_pid or "",
+                                ):
+                                    if extra_code not in detected_extras:
+                                        detected_extras.append(extra_code)
+                                state.supported_extra_keys = sorted(detected_extras)
                                 prev_raw_pressed = read_raw_pressed_codes(raw_fd)
+                                state.extra_buttons = {
+                                    c: (c in prev_raw_pressed)
+                                    for c in state.supported_extra_keys
+                                }
+                                bat_lvl, bat_chg = read_controller_battery(
+                                    devices.physical_name or "",
+                                    devices.physical_vid_pid or "",
+                                )
+                                state.battery_level = bat_lvl
+                                state.battery_charging = bat_chg
+                                last_battery_at = now
                                 self._sync_abs_from_fd(
                                     raw_fd, hm, target_raw=True, state=state
                                 )
@@ -911,7 +1430,18 @@ class ControllerReaderThread(QThread):
                     ly_v = read_abs_value(raw_fd, hm.ly_code)
                     rx_v = read_abs_value(raw_fd, hm.rx_code)
                     ry_v = read_abs_value(raw_fd, hm.ry_code)
-                    if lx_v is None and ly_v is None and rx_v is None and ry_v is None:
+                    combo_v = read_abs_value(raw_fd, hm.combo_pedal_code)
+                    lt_v = read_abs_value(raw_fd, hm.lt_code)
+                    rt_v = read_abs_value(raw_fd, hm.rt_code)
+                    if (
+                        lx_v is None
+                        and ly_v is None
+                        and rx_v is None
+                        and ry_v is None
+                        and combo_v is None
+                        and lt_v is None
+                        and rt_v is None
+                    ):
                         if raw_fd != stream_fd:
                             _safe_close(raw_fd)
                         raw_fd = None
@@ -937,6 +1467,35 @@ class ControllerReaderThread(QThread):
                             if s_ry != state.raw_ry:
                                 state.raw_ry = s_ry
                                 dirty = True
+                        if combo_v is not None:
+                            s_combo = scale_hw_to_i16(combo_v, *hm.combo_bounds)
+                            if s_combo != self._raw_combo_pedal:
+                                self._raw_combo_pedal = s_combo
+                                dirty = True
+                        if lt_v is not None:
+                            s_lt = scale_trig_to_1023(lt_v, *hm.lt_bounds)
+                            if s_lt != state.raw_lt:
+                                state.raw_lt = s_lt
+                                dirty = True
+                        if rt_v is not None:
+                            s_rt = scale_trig_to_1023(rt_v, *hm.rt_bounds)
+                            if s_rt != state.raw_rt:
+                                state.raw_rt = s_rt
+                                dirty = True
+                        if hm.clutch_code >= 0:
+                            cl_v = read_abs_value(raw_fd, hm.clutch_code)
+                            if cl_v is not None:
+                                s_cl = scale_trig_to_1023(cl_v, *hm.clutch_bounds)
+                                if s_cl != state.clutch:
+                                    state.clutch = s_cl
+                                    dirty = True
+                        if hm.handbrake_code >= 0:
+                            hb_v = read_abs_value(raw_fd, hm.handbrake_code)
+                            if hb_v is not None:
+                                s_hb = scale_trig_to_1023(hb_v, *hm.handbrake_bounds)
+                                if s_hb != state.handbrake:
+                                    state.handbrake = s_hb
+                                    dirty = True
 
                         cur_pressed = read_raw_pressed_codes(raw_fd)
                         newly_pressed = cur_pressed - prev_raw_pressed
@@ -961,40 +1520,35 @@ class ControllerReaderThread(QThread):
                         )
                         if state.mode == "direct" or virtual_stalled:
                             btn_map = (
-                                GENERIC_JOY_BUTTON_MAP
-                                if hm.use_generic_joy_btns
-                                else BUTTON_CODE_MAP
+                                DS4_HID_BUTTON_MAP
+                                if hm.use_ds4_hid_btns
+                                else (
+                                    GENERIC_JOY_BUTTON_MAP
+                                    if hm.use_generic_joy_btns
+                                    else BUTTON_CODE_MAP
+                                )
                             )
                             raw_btns = empty_buttons()
                             for code, bname in btn_map.items():
-                                raw_btns[bname] = code in cur_pressed
+                                if code in cur_pressed:
+                                    raw_btns[bname] = True
+                            for code, bname in WHEEL_SHIFTER_MAP.items():
+                                if code in cur_pressed:
+                                    raw_btns[bname] = True
+                            if virtual_stalled:
+                                with self._lock:
+                                    nin_swap = bool(self._config.swap_nintendo)
+                                if nin_swap:
+                                    raw_btns["A"], raw_btns["B"] = raw_btns["B"], raw_btns["A"]
+                                    raw_btns["X"], raw_btns["Y"] = raw_btns["Y"], raw_btns["X"]
                             if raw_btns != state.buttons:
                                 state.buttons = raw_btns
                                 dirty = True
 
-                            lt_v = read_abs_value(raw_fd, hm.lt_code)
-                            rt_v = read_abs_value(raw_fd, hm.rt_code)
-                            new_lt = (
-                                (1023 if hm.dig_lt_code in cur_pressed else 0)
-                                if hm.dig_lt_code >= 0
-                                else (
-                                    scale_trig_to_1023(lt_v, *hm.lt_bounds)
-                                    if lt_v is not None
-                                    else state.lt
-                                )
-                            )
-                            new_rt = (
-                                (1023 if hm.dig_rt_code in cur_pressed else 0)
-                                if hm.dig_rt_code >= 0
-                                else (
-                                    scale_trig_to_1023(rt_v, *hm.rt_bounds)
-                                    if rt_v is not None
-                                    else state.rt
-                                )
-                            )
-                            if new_lt != state.lt or new_rt != state.rt:
-                                state.lt, state.rt = new_lt, new_rt
-                                dirty = True
+                            if hm.dig_lt_code >= 0:
+                                state.raw_lt = 1023 if hm.dig_lt_code in cur_pressed else 0
+                            if hm.dig_rt_code >= 0:
+                                state.raw_rt = 1023 if hm.dig_rt_code in cur_pressed else 0
 
                             if hm.use_dpad_btns:
                                 new_hx = (1 if BTN_DPAD_RIGHT in cur_pressed else 0) - (
@@ -1028,37 +1582,108 @@ class ControllerReaderThread(QThread):
                 ):
                     with self._lock:
                         cfg = self._config
-                    ox_l, oy_l = compute_corrected_stick(
-                        state.raw_lx,
-                        state.raw_ly,
-                        cfg.center_lx,
-                        cfg.center_ly,
-                        cfg.dz_l,
-                        cfg.response_curve,
-                        cfg.dz_mode,
-                        cfg.outer_comp_l,
+                    use_wheel = (cfg.wheel_mode == "wheel") or (
+                        cfg.wheel_mode == "auto" and hm.is_wheel
                     )
-                    ox_r, oy_r = compute_corrected_stick(
-                        state.raw_rx,
-                        state.raw_ry,
-                        cfg.center_rx,
-                        cfg.center_ry,
-                        cfg.dz_r,
-                        cfg.response_curve,
-                        cfg.dz_mode,
-                        cfg.outer_comp_r,
-                    )
+                    if use_wheel:
+                        ox_l = compute_wheel_steering(
+                            state.raw_lx,
+                            cfg.center_lx,
+                            cfg.wheel_steer_dz,
+                            cfg.wheel_steer_sat,
+                            cfg.wheel_linearity,
+                        )
+                        oy_l, ox_r, oy_r = 0, 0, 0
+                        combined_active = cfg.wheel_combined_pedals or (
+                            hm.combo_pedal_code >= 0
+                            and hm.lt_code < 0
+                            and hm.rt_code < 0
+                        )
+                        if combined_active:
+                            raw_b, raw_g = split_combined_pedals(self._raw_combo_pedal)
+                        else:
+                            raw_b, raw_g = state.raw_lt, state.raw_rt
+                        out_lt = compute_wheel_pedal(
+                            raw_b,
+                            cfg.wheel_dz_brake,
+                            cfg.wheel_max_brake,
+                            cfg.wheel_invert_brake,
+                            cfg.hair_trigger,
+                        )
+                        out_rt = compute_wheel_pedal(
+                            raw_g,
+                            cfg.wheel_dz_gas,
+                            cfg.wheel_max_gas,
+                            cfg.wheel_invert_gas,
+                            cfg.hair_trigger,
+                        )
+                    else:
+                        ox_l, oy_l = compute_corrected_stick(
+                            state.raw_lx,
+                            state.raw_ly,
+                            cfg.center_lx,
+                            cfg.center_ly,
+                            cfg.dz_l,
+                            cfg.response_curve,
+                            cfg.dz_mode,
+                            cfg.outer_comp_l,
+                        )
+                        ox_r, oy_r = compute_corrected_stick(
+                            state.raw_rx,
+                            state.raw_ry,
+                            cfg.center_rx,
+                            cfg.center_ry,
+                            cfg.dz_r,
+                            cfg.response_curve,
+                            cfg.dz_mode,
+                            cfg.outer_comp_r,
+                        )
+                        out_lt = compute_trigger_output(
+                            state.raw_lt,
+                            cfg.lt_dz,
+                            cfg.lt_max,
+                            cfg.lt_curve,
+                            cfg.hair_trigger,
+                        )
+                        out_rt = compute_trigger_output(
+                            state.raw_rt,
+                            cfg.rt_dz,
+                            cfg.rt_max,
+                            cfg.rt_curve,
+                            cfg.hair_trigger,
+                        )
+
                     if (
                         ox_l != state.out_lx
                         or oy_l != state.out_ly
                         or ox_r != state.out_rx
                         or oy_r != state.out_ry
+                        or out_lt != state.lt
+                        or out_rt != state.rt
                     ):
                         state.out_lx, state.out_ly = ox_l, oy_l
                         state.out_rx, state.out_ry = ox_r, oy_r
+                        state.lt, state.rt = out_lt, out_rt
                         dirty = True
 
                 self._step_calibration(state, has_raw_source=(raw_fd is not None))
+
+                if (
+                    raw_fd is not None
+                    and now - last_battery_at >= 3.0
+                ):
+                    last_battery_at = now
+                    bat_lvl, bat_chg = read_controller_battery(
+                        state.physical_name,
+                        state.physical_vid_pid,
+                    )
+                    if (
+                        bat_lvl != state.battery_level
+                        or bat_chg != state.battery_charging
+                    ):
+                        state.battery_level = bat_lvl
+                        state.battery_charging = bat_chg
+                        dirty = True
 
                 now_emit = time.monotonic()
                 while syn_times and syn_times[0] < now_emit - 1.0:
@@ -1069,6 +1694,7 @@ class ControllerReaderThread(QThread):
                     snapshot = ControllerState(
                         mode=state.mode,
                         controller_family=state.controller_family,
+                        is_wheel=state.is_wheel,
                         physical_path=state.physical_path,
                         physical_name=state.physical_name,
                         physical_vid_pid=state.physical_vid_pid,
@@ -1081,18 +1707,25 @@ class ControllerReaderThread(QThread):
                         raw_ly=state.raw_ly,
                         raw_rx=state.raw_rx,
                         raw_ry=state.raw_ry,
+                        raw_lt=state.raw_lt,
+                        raw_rt=state.raw_rt,
                         out_lx=state.out_lx,
                         out_ly=state.out_ly,
                         out_rx=state.out_rx,
                         out_ry=state.out_ry,
                         lt=state.lt,
                         rt=state.rt,
+                        clutch=state.clutch,
+                        handbrake=state.handbrake,
+                        shifter_gear=state.shifter_gear,
                         hat_x=state.hat_x,
                         hat_y=state.hat_y,
                         poll_hz=state.poll_hz,
                         buttons=dict(state.buttons),
                         extra_buttons=dict(state.extra_buttons),
                         supported_extra_keys=list(state.supported_extra_keys),
+                        battery_level=state.battery_level,
+                        battery_charging=state.battery_charging,
                     )
                     self.state_updated.emit(snapshot)
         finally:

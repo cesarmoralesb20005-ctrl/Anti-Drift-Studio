@@ -388,7 +388,7 @@ class ServiceAndUiTests(unittest.TestCase):
         self.assertIn("250 Hz", win._hz_badge.text())
         self.assertIn("P1", win._active_buttons_label.text())
         self.assertEqual(win._controller_widget.active_family(), "playstation")
-        for fam in ("xbox", "playstation", "nintendo_pro", "joycon"):
+        for fam in ("xbox", "playstation", "nintendo_pro", "joycon", "wheel"):
             win._set_preview_family(fam)
             self._app.processEvents()
             win._controller_widget.grab()
@@ -402,6 +402,63 @@ class ServiceAndUiTests(unittest.TestCase):
         win._rumble_slider.setValue(60)
         win._swap_nintendo_chk.setChecked(True)
         self._app.processEvents()
+
+        # Verify gamepad triggers panel (LT/RT max limiters) on gamepad page
+        self.assertEqual(win._mode_stack.currentIndex(), 0)
+        win._trig_widgets["LT"]["max_slider"].setValue(50)
+        self._app.processEvents()
+        self.assertAlmostEqual(win._config.lt_max, 0.50, places=2)
+        self.assertEqual(win._trig_widgets["LT"]["badge"].text(), "Tope: 50%")
+
+        # Verify steering wheel full mode switch + shifter + handbrake + clutch UI
+        win._on_controller_state(
+            ControllerState(
+                mode="virtual",
+                controller_family="wheel",
+                is_wheel=True,
+                physical_name="Thrustmaster T80 Ferrari",
+                physical_vid_pid="044f:b668",
+                physical_stable_id="044f:b668|wheel-test",
+                out_lx=16384,
+                lt=0,
+                rt=820,
+                handbrake=700,
+                shifter_gear="3",
+                poll_hz=250.0,
+            )
+        )
+        self._app.processEvents()
+        self.assertEqual(win._mode_stack.currentIndex(), 1)
+        self.assertEqual(win._family_btn.text(), "Auto: Volante ▾")
+        self.assertIn("Giro", win._active_buttons_label.text())
+        self.assertIn("Gas", win._active_buttons_label.text())
+        self.assertIn("F.Mano", win._active_buttons_label.text())
+        self.assertIn("Marcha 3", win._active_buttons_label.text())
+        win._wheel_rot_btns[240].click()
+        self.assertEqual(win._config.wheel_rotation_deg, 240)
+        win._wheel_shifter_btns["h_shifter"].click()
+        self.assertEqual(win._config.wheel_shifter_mode, "h_shifter")
+        win._wheel_hb_dz_slider.setValue(30)
+        self.assertAlmostEqual(win._config.wheel_handbrake_dz, 0.30, places=2)
+        win._wheel_inv_gas_chk.setChecked(True)
+        self.assertTrue(win._config.wheel_invert_gas)
+        win._wheel_combo_chk.setChecked(True)
+        self.assertTrue(win._config.wheel_combined_pedals)
+        win._wheel_inv_gas_chk.setChecked(False)
+        win._wheel_combo_chk.setChecked(False)
+        win._trig_widgets["LT"]["max_slider"].setValue(100)
+        win._on_controller_state(
+            ControllerState(
+                mode="virtual",
+                controller_family="xbox",
+                is_wheel=False,
+                physical_name="Xbox Wireless Controller",
+                physical_stable_id="045e:0b13|back-pad",
+                poll_hz=250.0,
+            )
+        )
+        self._app.processEvents()
+        self.assertEqual(win._mode_stack.currentIndex(), 0)
 
         self.assertAlmostEqual(win._config.outer_comp_l, 0.14, places=2)
         self.assertEqual(win._config.debounce_ms, 18)
@@ -966,7 +1023,7 @@ class ClipsSubsystemTests(unittest.TestCase):
         for wav_path in (cue, saved):
             with wave.open(str(wav_path), "rb") as wf:
                 self.assertEqual(wf.getnchannels(), 1)
-                self.assertEqual(wf.getframerate(), 44100)
+                self.assertEqual(wf.getframerate(), 48000)
                 self.assertGreater(wf.getnframes(), 3000)
         ensure_notifications_not_inhibited()
 
@@ -1017,6 +1074,364 @@ class ClipsSubsystemTests(unittest.TestCase):
             detect_controller_family("Generic USB Gamepad", "1234:5678"),
             "xbox",
         )
+        self.assertEqual(
+            detect_controller_family("Thrustmaster T80 Ferrari Racing Wheel", "044f:b668"),
+            "wheel",
+        )
+        self.assertEqual(
+            detect_controller_family("Logitech G29 Driving Force Racing Wheel", "046d:c24f"),
+            "wheel",
+        )
+        self.assertEqual(
+            detect_controller_family("Fanatec CSL Elite Wheel Base", "0eb7:0e03"),
+            "wheel",
+        )
+
+
+class SteeringWheelTests(unittest.TestCase):
+    def test_wheel_config_roundtrip_math_and_profile(self) -> None:
+        from antidrift.config import (
+            AntiDriftConfig,
+            compute_wheel_pedal,
+            compute_wheel_steering,
+            load_config,
+            save_config,
+            split_combined_pedals,
+        )
+        from antidrift.profiles import default_profiles
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "wheel.conf"
+            cfg = AntiDriftConfig(
+                center_lx=420,
+                wheel_mode="wheel",
+                wheel_rotation_deg=240,
+                wheel_steer_dz=0.05,
+                wheel_steer_sat=0.80,
+                wheel_linearity=1.25,
+                wheel_dz_gas=0.04,
+                wheel_dz_brake=0.06,
+                wheel_max_gas=0.90,
+                wheel_max_brake=0.85,
+                wheel_invert_gas=True,
+                wheel_invert_brake=False,
+                wheel_combined_pedals=True,
+            )
+            save_config(cfg, path=cfg_path)
+            loaded = load_config(path=cfg_path)
+            self.assertEqual(loaded.wheel_mode, "wheel")
+            self.assertEqual(loaded.wheel_rotation_deg, 240)
+            self.assertAlmostEqual(loaded.wheel_steer_dz, 0.05, places=3)
+            self.assertAlmostEqual(loaded.wheel_steer_sat, 0.80, places=2)
+            self.assertAlmostEqual(loaded.wheel_linearity, 1.25, places=2)
+            self.assertAlmostEqual(loaded.wheel_dz_gas, 0.04, places=3)
+            self.assertAlmostEqual(loaded.wheel_dz_brake, 0.06, places=3)
+            self.assertAlmostEqual(loaded.wheel_max_gas, 0.90, places=2)
+            self.assertAlmostEqual(loaded.wheel_max_brake, 0.85, places=2)
+            self.assertTrue(loaded.wheel_invert_gas)
+            self.assertFalse(loaded.wheel_invert_brake)
+            self.assertTrue(loaded.wheel_combined_pedals)
+
+        self.assertEqual(compute_wheel_steering(420, 420, 0.05, 1.0, 1.0), 0)
+        self.assertEqual(compute_wheel_steering(26500, 0, 0.05, 0.80, 1.0), 32767)
+        self.assertEqual(compute_wheel_steering(-26500, 0, 0.05, 0.80, 1.0), -32767)
+        lin_mid = compute_wheel_steering(16384, 0, 0.0, 1.0, 1.0)
+        soft_mid = compute_wheel_steering(16384, 0, 0.0, 1.0, 1.5)
+        self.assertLess(soft_mid, lin_mid)
+
+        self.assertEqual(compute_wheel_pedal(20, dz=0.05), 0)
+        self.assertEqual(compute_wheel_pedal(900, dz=0.0, max_reach=0.80), 1023)
+        self.assertEqual(compute_wheel_pedal(1023, dz=0.03, invert=True), 0)
+        self.assertEqual(compute_wheel_pedal(0, dz=0.03, invert=True), 1023)
+        self.assertEqual(compute_wheel_pedal(200, dz=0.0, hair_trigger=True), 1023)
+
+        self.assertEqual(split_combined_pedals(0), (0, 0))
+        self.assertEqual(split_combined_pedals(-32768), (0, 1023))
+        self.assertEqual(split_combined_pedals(32767), (1023, 0))
+        self.assertEqual(split_combined_pedals(-32768, swap_polarity=True), (1023, 0))
+
+        profs = {p.id: p for p in default_profiles()}
+        self.assertIn("racing_wheel", profs)
+        wprof = profs["racing_wheel"]
+        self.assertEqual(wprof.wheel_mode, "wheel")
+        self.assertEqual(wprof.wheel_rotation_deg, 270)
+        applied = wprof.apply_to_config(AntiDriftConfig())
+        self.assertEqual(applied.wheel_mode, "wheel")
+        self.assertEqual(applied.wheel_rotation_deg, 270)
+
+    def test_wheel_hardware_probe_separate_and_combined(self) -> None:
+        from unittest.mock import patch
+        from antidrift import evdev_reader as er
+
+        self.assertEqual(er.GENERIC_JOY_BUTTON_MAP[300], "GUIDE")
+        self.assertEqual(er.WHEEL_SHIFTER_MAP[er.BTN_GEAR_DOWN], "LB")
+        self.assertEqual(er.WHEEL_SHIFTER_MAP[er.BTN_GEAR_UP], "RB")
+
+        def _make_fake_ioctl(abs_codes: set[int], key_codes: set[int]):
+            def fake_ioctl(_fd, req, buf):
+                if req == er.EVIOCGBIT_ABS_8:
+                    for c in abs_codes:
+                        buf[c >> 3] |= 1 << (c & 7)
+                    return len(buf)
+                if req == er.EVIOCGBIT_KEY_96:
+                    for c in key_codes:
+                        buf[c >> 3] |= 1 << (c & 7)
+                    return len(buf)
+                return 0
+
+            return fake_ioctl
+
+        with (
+            patch.object(
+                er.fcntl,
+                "ioctl",
+                side_effect=_make_fake_ioctl(
+                    {er.ABS_X, er.ABS_GAS, er.ABS_BRAKE, er.ABS_HAT0X},
+                    {er.BTN_TRIGGER, er.BTN_GEAR_DOWN, er.BTN_GEAR_UP},
+                ),
+            ),
+            patch.object(er, "read_abs_info", return_value=None),
+        ):
+            hm = er.probe_hardware_map(99, "Thrustmaster T80 Ferrari")
+        self.assertTrue(hm.is_wheel)
+        self.assertEqual(hm.lx_code, er.ABS_X)
+        self.assertEqual(hm.ly_code, -1)
+        self.assertEqual(hm.rt_code, er.ABS_GAS)
+        self.assertEqual(hm.lt_code, er.ABS_BRAKE)
+        self.assertEqual(hm.combo_pedal_code, -1)
+        self.assertTrue(hm.use_generic_joy_btns)
+        self.assertTrue(hm.wheel_use_gear_shifters)
+
+        with (
+            patch.object(
+                er.fcntl,
+                "ioctl",
+                side_effect=_make_fake_ioctl(
+                    {er.ABS_X, er.ABS_Y, er.ABS_HAT0X},
+                    {er.BTN_SOUTH},
+                ),
+            ),
+            patch.object(er, "read_abs_info", return_value=None),
+        ):
+            hm_combo = er.probe_hardware_map(99, "Thrustmaster T80 Combined")
+        self.assertTrue(hm_combo.is_wheel)
+        self.assertEqual(hm_combo.lx_code, er.ABS_X)
+        self.assertEqual(hm_combo.ly_code, -1)
+        self.assertEqual(hm_combo.combo_pedal_code, er.ABS_Y)
+
+        # Xbox Series / One Bluetooth controller reports triggers as ABS_GAS/ABS_BRAKE
+        # alongside dual XY + RXRY thumbsticks: must stay a gamepad, NEVER a wheel.
+        with (
+            patch.object(
+                er.fcntl,
+                "ioctl",
+                side_effect=_make_fake_ioctl(
+                    {er.ABS_X, er.ABS_Y, er.ABS_RX, er.ABS_RY, er.ABS_GAS, er.ABS_BRAKE, er.ABS_HAT0X},
+                    {er.BTN_SOUTH},
+                ),
+            ),
+            patch.object(er, "read_abs_info", return_value=None),
+        ):
+            hm_xbox = er.probe_hardware_map(99, "Xbox Wireless Controller")
+        self.assertFalse(hm_xbox.is_wheel)
+        self.assertEqual(hm_xbox.lx_code, er.ABS_X)
+        self.assertEqual(hm_xbox.ly_code, er.ABS_Y)
+        self.assertEqual(hm_xbox.rx_code, er.ABS_RX)
+        self.assertEqual(hm_xbox.ry_code, er.ABS_RY)
+        self.assertEqual(hm_xbox.lt_code, er.ABS_BRAKE)
+        self.assertEqual(hm_xbox.rt_code, er.ABS_GAS)
+        self.assertEqual(er.detect_controller_family("Xbox Wireless Controller", "045e:0b13"), "xbox")
+
+        # Thrustmaster T80 PS4 (044f:b668): ABS_X (128), idle ABS_Z/ABS_RZ (128),
+        # real pedals on ABS_RX/ABS_RY (0..255 resting at 0), and 14 DS4 hid-generic keys (304..317).
+        def _fake_t80_abs(_fd, code):
+            if code in (er.ABS_RX, er.ABS_RY):
+                return (0, 0, 255)
+            return (128, 0, 255)
+
+        with (
+            patch.object(
+                er.fcntl,
+                "ioctl",
+                side_effect=_make_fake_ioctl(
+                    {er.ABS_X, er.ABS_Y, er.ABS_Z, er.ABS_RX, er.ABS_RY, er.ABS_RZ, er.ABS_HAT0X},
+                    set(range(304, 318)),
+                ),
+            ),
+            patch.object(er, "read_abs_info", side_effect=_fake_t80_abs),
+        ):
+            hm_t80 = er.probe_hardware_map(99, "Thrustmaster Thrustmaster T80")
+        self.assertTrue(hm_t80.is_wheel)
+        self.assertEqual(hm_t80.lx_code, er.ABS_X)
+        self.assertEqual(hm_t80.lt_code, er.ABS_RX)
+        self.assertEqual(hm_t80.rt_code, er.ABS_RY)
+        self.assertTrue(hm_t80.use_ds4_hid_btns)
+        self.assertNotIn(310, er.DS4_HID_BUTTON_MAP)
+        self.assertNotIn(311, er.DS4_HID_BUTTON_MAP)
+
+    def test_wheel_visualizer_simulator_and_main_window_controls(self) -> None:
+        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QApplication
+        from antidrift.config import AntiDriftConfig
+        from antidrift.evdev_reader import ControllerState
+        from antidrift.widgets.controller_widget import ControllerWidget, _SPECS
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        app = QApplication.instance() or QApplication([])
+
+        w = ControllerWidget()
+        w.resize(600, 492)
+        w.set_family_override("wheel")
+        w.set_config_preview(AntiDriftConfig(wheel_mode="wheel", wheel_rotation_deg=240))
+        w.set_simulator_enabled(True)
+
+        scale, ox, oy = w._transform_params()
+        spec = _SPECS["wheel"]
+
+        def _logical_to_widget(pt: QPointF) -> QPointF:
+            return QPointF(ox + pt.x() * scale, oy + pt.y() * scale)
+
+        wheel_right = _logical_to_widget(QPointF(438.0, 212.0))
+        press_ev = QMouseEvent(
+            QMouseEvent.MouseButtonPress,
+            wheel_right,
+            wheel_right,
+            Qt.LeftButton,
+            Qt.LeftButton,
+            Qt.NoModifier,
+        )
+        w.mousePressEvent(press_ev)
+        self.assertGreater(w._state.raw_lx, 15000)
+        self.assertGreater(w._state.out_lx, 15000)
+
+        rel_ev = QMouseEvent(
+            QMouseEvent.MouseButtonRelease,
+            wheel_right,
+            wheel_right,
+            Qt.LeftButton,
+            Qt.NoButton,
+            Qt.NoModifier,
+        )
+        w.mouseReleaseEvent(rel_ev)
+        self.assertEqual(w._state.raw_lx, 0)
+        self.assertEqual(w._state.out_lx, 0)
+
+        gas_pt = _logical_to_widget(spec.rt_rect.center())
+        w.mousePressEvent(
+            QMouseEvent(
+                QMouseEvent.MouseButtonPress,
+                gas_pt,
+                gas_pt,
+                Qt.LeftButton,
+                Qt.LeftButton,
+                Qt.NoModifier,
+            )
+        )
+        self.assertEqual(w._state.raw_rt, 1023)
+        self.assertEqual(w._state.rt, 1023)
+        w.grab()
+
+        st = ControllerState(
+            mode="virtual",
+            controller_family="wheel",
+            is_wheel=True,
+            physical_name="Thrustmaster T80 Ferrari",
+            out_lx=16384,
+            lt=0,
+            rt=800,
+            clutch=450,
+            handbrake=720,
+            shifter_gear="4",
+        )
+        w.set_simulator_enabled(False)
+        w.set_controller_state(st)
+        self.assertEqual(w.active_family(), "wheel")
+        w.grab()
+        app.processEvents()
+
+    def test_gamepad_triggers_and_shifter_handbrake_roundtrip(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QApplication
+        from antidrift.config import (
+            AntiDriftConfig,
+            compute_trigger_output,
+            load_config,
+            save_config,
+        )
+        from antidrift.profiles import default_profiles
+        from antidrift.widgets.controller_widget import ControllerWidget, _SPECS
+
+        self.assertEqual(compute_trigger_output(1023, dz=0.0, max_out=0.50, curve=1.0), 512)
+        self.assertEqual(compute_trigger_output(512, dz=0.0, max_out=0.50, curve=1.0), 256)
+        self.assertEqual(compute_trigger_output(80, dz=0.10, max_out=0.50, curve=1.0), 0)
+        self.assertEqual(compute_trigger_output(500, dz=0.0, max_out=0.50, hair_trigger=True), 512)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "trig_sim.conf"
+            cfg = AntiDriftConfig(
+                lt_dz=0.05,
+                rt_dz=0.02,
+                lt_max=0.50,
+                rt_max=0.85,
+                lt_curve=1.35,
+                rt_curve=0.90,
+                wheel_shifter_mode="h_shifter",
+                wheel_shifter_device="/dev/input/event22",
+                wheel_shifter_down_btn="X",
+                wheel_shifter_up_btn="Y",
+                wheel_handbrake_enabled=True,
+                wheel_handbrake_device="/dev/input/event23",
+                wheel_handbrake_target="B",
+                wheel_handbrake_dz=0.30,
+                wheel_handbrake_invert=True,
+                wheel_clutch_mode="x_btn",
+            )
+            save_config(cfg, path=p)
+            loaded = load_config(path=p)
+            self.assertAlmostEqual(loaded.lt_max, 0.50, places=2)
+            self.assertAlmostEqual(loaded.rt_max, 0.85, places=2)
+            self.assertAlmostEqual(loaded.lt_curve, 1.35, places=2)
+            self.assertEqual(loaded.wheel_shifter_mode, "h_shifter")
+            self.assertEqual(loaded.wheel_shifter_device, "/dev/input/event22")
+            self.assertEqual(loaded.wheel_shifter_down_btn, "X")
+            self.assertEqual(loaded.wheel_shifter_up_btn, "Y")
+            self.assertEqual(loaded.wheel_handbrake_device, "/dev/input/event23")
+            self.assertEqual(loaded.wheel_handbrake_target, "B")
+            self.assertAlmostEqual(loaded.wheel_handbrake_dz, 0.30, places=2)
+            self.assertTrue(loaded.wheel_handbrake_invert)
+            self.assertEqual(loaded.wheel_clutch_mode, "x_btn")
+
+        profs = {p.id: p for p in default_profiles()}
+        self.assertIn("racing_gamepad", profs)
+        self.assertAlmostEqual(profs["racing_gamepad"].lt_max, 0.60, places=2)
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        app = QApplication.instance() or QApplication([])
+        cw = ControllerWidget()
+        cw.resize(600, 492)
+        cw.set_family_override("xbox")
+        cw.set_config_preview(AntiDriftConfig(lt_max=0.50))
+        cw.set_simulator_enabled(True)
+        scale, ox, oy = cw._transform_params()
+        from PySide6.QtCore import QPointF
+        lt_center = _SPECS["xbox"].lt_rect.center()
+        pt = QPointF(ox + lt_center.x() * scale, oy + lt_center.y() * scale)
+        cw.mousePressEvent(
+            QMouseEvent(
+                QMouseEvent.MouseButtonPress,
+                pt,
+                pt,
+                Qt.LeftButton,
+                Qt.LeftButton,
+                Qt.NoModifier,
+            )
+        )
+        self.assertEqual(cw._state.raw_lt, 1023)
+        self.assertEqual(cw._state.lt, 512)
+        cw.grab()
+        app.processEvents()
 
 
 class UpdaterTests(unittest.TestCase):
@@ -1165,6 +1580,11 @@ class EqualizerSubsystemTests(unittest.TestCase):
         self.assertEqual(effective_preamp_db(fps_bands, 2.0, False), 2.0)
         self.assertEqual(effective_preamp_db(fps_bands, 2.0, True, bypass=True), 0.0)
 
+        self.assertIn("Motores / Racing", EQ_PRESETS)
+        engine_bands = list(EQ_PRESETS["Motores / Racing"]["bands"])
+        self.assertGreater(engine_bands[1], 3.0)
+        self.assertGreater(engine_bands[7], 3.0)
+
         bass_bands = list(EQ_PRESETS["Graves Potentes"]["bands"])
         bass_curve = compute_eq_curve_db(bass_bands, 0.0, False, freqs_hz=[31.0, 1000.0, 16000.0])
         self.assertGreater(bass_curve[0], 4.0)
@@ -1232,12 +1652,27 @@ class EqualizerSubsystemTests(unittest.TestCase):
         self.assertIn('name = st_haas label = delay config = { "max-delay" = 1 }', conf_txt)
         self.assertIn('"Gain 1" = 0.0000 "Gain 2" = 0.0000 "Gain 3" = 1.0000', conf_txt)
 
-        from antidrift.audio.eq_config import compute_stereo_dsp_params
+        from antidrift.audio.eq_config import (
+            compute_stereo_dsp_params,
+            compute_surround_dsp_params,
+        )
 
         st_on = compute_stereo_dsp_params(True, 0.5, bypass=False)
         self.assertEqual(st_on["side_gain"], 1.75)
         self.assertEqual(st_on["haas_delay_ms"], 10.0)
         self.assertEqual(st_on["raw_side_gain"], 0.0)
+
+        self.assertTrue(
+            "name = surround_sofa_l label = spatializer" in conf_txt
+            or "name = surround_apL label = bq_allpass" in conf_txt
+        )
+        self.assertIn("name = surround_blendL label = mixer", conf_txt)
+        sr_off = compute_surround_dsp_params(False, bypass=False)
+        self.assertEqual(sr_off["direct_gain"], 1.0)
+        self.assertEqual(sr_off["sofa_gain"], 0.0)
+        sr_on = compute_surround_dsp_params(True, bypass=False)
+        self.assertGreater(sr_on["sofa_gain"], 0.0)
+        self.assertGreater(sr_on["wrap_gain"], 0.0)
         self.assertEqual(st_on["exciter_16k_db"], 5.0)
         cfg_st = cfg.copy()
         cfg_st.stereo_enabled = True
@@ -1460,6 +1895,413 @@ class EqualizerSubsystemTests(unittest.TestCase):
                 img = QImage(QSize(1180, 770), QImage.Format_ARGB32)
                 win.render(img)
                 self.assertFalse(img.isNull())
+                win.close()
+            finally:
+                if old_xdg is None:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = old_xdg
+
+
+class MangoHudAndOptionalDepsTests(unittest.TestCase):
+    def test_optional_deps_distro_commands_and_installer(self) -> None:
+        from unittest import mock
+        from antidrift.deps import (
+            DistroInfo,
+            check_optional_dependencies,
+            install_optional_dependency,
+        )
+
+        for mgr, expected_pkg in (
+            ("apt", "mangohud"),
+            ("pacman", "mangohud"),
+            ("dnf", "mangohud"),
+            ("zypper", "mangohud"),
+            ("xbps", "MangoHud"),
+            ("apk", "mangohud"),
+        ):
+            items = {
+                d.id: d
+                for d in check_optional_dependencies(DistroInfo(mgr, f"Test {mgr}", mgr))
+            }
+            self.assertIn("mangohud", items)
+            self.assertIn(expected_pkg, items["mangohud"].packages)
+            self.assertIn(expected_pkg, items["mangohud"].install_cmd)
+
+        ran_cmds: list[list[str]] = []
+
+        def _fake_elev(cmd, _log):
+            ran_cmds.append(cmd)
+            return True
+
+        with (
+            mock.patch(
+                "antidrift.deps.detect_distro",
+                return_value=DistroInfo("arch", "Arch Linux", "pacman"),
+            ),
+            mock.patch("antidrift.deps._run_elevated", side_effect=_fake_elev),
+        ):
+            ok, _msg = install_optional_dependency("mangohud")
+        self.assertTrue(ok)
+        self.assertEqual(ran_cmds, [["pacman", "-S", "--needed", "--noconfirm", "mangohud"]])
+
+    def test_mangohud_config_sync_and_process_resolution(self) -> None:
+        from antidrift.mangohud.mh_backend import (
+            extract_process_name_from_cmdline,
+            sync_mangohud_system_files,
+        )
+        from antidrift.mangohud.mh_config import (
+            MangoHudConfig,
+            MangoHudWindowRule,
+            apply_mangohud_preset,
+            load_mangohud_app_config,
+            render_mangohud_conf,
+            save_mangohud_app_config,
+        )
+
+        self.assertEqual(
+            extract_process_name_from_cmdline(["S:\\Games\\fh2\\azimuth.exe", "--game=fh2"], "/usr/bin/wine64-preloader"),
+            "azimuth.exe",
+        )
+        self.assertEqual(
+            extract_process_name_from_cmdline(["/usr/bin/vkcube"], "/usr/bin/vkcube"),
+            "vkcube",
+        )
+
+        cfg = apply_mangohud_preset(MangoHudConfig(), "Barra Horizontal")
+        self.assertTrue(cfg.horizontal)
+        self.assertTrue(cfg.fps)
+        cfg.session_mode = "selective"
+        cfg.fps_limit = 60
+        cfg.window_rules = [
+            MangoHudWindowRule(
+                id="r1",
+                title="Forza Horizon 2",
+                process_name="azimuth.exe",
+                enabled=True,
+                override_position="top-right",
+                override_fps_limit=60,
+            ),
+            MangoHudWindowRule(
+                id="r2",
+                title="Desactivado",
+                process_name="glxgears",
+                enabled=False,
+            ),
+        ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app_json = root / "mh.json"
+            mh_dir = root / "MangoHud"
+            env_file = root / "env" / "xbox-antidrift-mangohud.conf"
+
+            save_mangohud_app_config(cfg, app_json)
+            loaded = load_mangohud_app_config(app_json)
+            self.assertEqual(loaded.session_mode, "selective")
+            self.assertEqual(len(loaded.window_rules), 2)
+            self.assertEqual(loaded.window_rules[0].override_position, "top-right")
+
+            sync_mangohud_system_files(loaded, mh_dir=mh_dir, env_file=env_file)
+            main_txt = (mh_dir / "MangoHud.conf").read_text(encoding="utf-8")
+            az_txt = (mh_dir / "azimuth.exe.conf").read_text(encoding="utf-8")
+            wine_az_txt = (mh_dir / "wine-azimuth.conf").read_text(encoding="utf-8")
+            self.assertIn("no_display\n", main_txt)
+            self.assertIn("no_display=0\n", az_txt)
+            self.assertIn("no_display=0\n", wine_az_txt)
+            self.assertIn("position=top-right\n", az_txt)
+            self.assertIn("fps_limit=60\n", az_txt)
+            self.assertFalse((mh_dir / "glxgears.conf").exists())
+            self.assertEqual(env_file.read_text(encoding="utf-8"), "MANGOHUD=1\n")
+
+            # Removing/disabling a managed rule cleans up all managed .conf aliases
+            loaded.window_rules[0].enabled = False
+            loaded.session_mode = "off"
+            sync_mangohud_system_files(loaded, mh_dir=mh_dir, env_file=env_file)
+            self.assertFalse((mh_dir / "azimuth.exe.conf").exists())
+            self.assertFalse((mh_dir / "wine-azimuth.conf").exists())
+            self.assertFalse((mh_dir / "wine-azimuth.exe.conf").exists())
+            self.assertFalse(env_file.exists())
+
+            rendered = render_mangohud_conf(apply_mangohud_preset(MangoHudConfig(), "Sim Racing / Debug"))
+            self.assertIn("gpu_power", rendered)
+            self.assertIn("cpu_power", rendered)
+
+    def test_mangohud_tab_ui_and_main_window_integration(self) -> None:
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QImage
+        from PySide6.QtWidgets import QApplication
+        from antidrift.main_window import MainWindow
+
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            old_xdg = os.environ.get("XDG_CONFIG_HOME")
+            os.environ["XDG_CONFIG_HOME"] = tmp
+            try:
+                win = MainWindow(start_reader=False, enable_tray=False)
+                win.resize(1180, 770)
+                win._main_tabs.setCurrentIndex(win._mh_tab_idx)
+                app.processEvents()
+
+                mh_tab = win._mangohud_tab
+                self.assertTrue(mh_tab._advanced_panel.isHidden())
+                mh_tab._adv_toggle_btn.setChecked(True)
+                self.assertFalse(mh_tab._advanced_panel.isHidden())
+                mh_tab._adv_toggle_btn.setChecked(False)
+                self.assertTrue(mh_tab._advanced_panel.isHidden())
+                mh_tab._on_preset_clicked("Sim Racing / Debug")
+                self.assertTrue(mh_tab._config.gpu_power)
+                self.assertTrue(mh_tab._config.cpu_power)
+
+                mh_tab._on_position_selected("bottom-right")
+                self.assertEqual(mh_tab._config.position, "bottom-right")
+                mh_tab._preview._on_tick()
+                lines_preview = mh_tab._preview._hud_lines()
+                self.assertTrue(any(k == "GPU" for k, _, _ in lines_preview))
+                self.assertTrue(any(k == "GAMEMODE" for k, _, _ in lines_preview))
+                self.assertTrue(any(k == "HORA" for k, _, _ in lines_preview))
+                mh_tab._preview.hide()
+
+                mh_tab._add_or_enable_rule("Forza Horizon 2", "azimuth.exe", "")
+                self.assertEqual(len(mh_tab._config.window_rules), 1)
+                self.assertEqual(mh_tab._rules_container.count(), 1)
+                from unittest import mock
+                from antidrift.mangohud.mh_backend import DetectedWindow
+
+                fake_open = [
+                    DetectedWindow(
+                        pid=99999,
+                        title="Azimuth",
+                        process_name="azimuth.exe",
+                        exec_cmd="",
+                        api_hint="Vulkan",
+                        hud_loaded=False,
+                    )
+                ]
+                with mock.patch("antidrift.mangohud.mh_tab.discover_open_windows", return_value=fake_open):
+                    mh_tab.save_and_apply()
+                self.assertTrue((Path(tmp) / "MangoHud" / "azimuth.exe.conf").exists())
+                self.assertTrue((Path(tmp) / "MangoHud" / "wine-azimuth.conf").exists())
+                self.assertIn("azimuth.exe", mh_tab._save_status_lbl.text())
+                self.assertIn("sin MangoHud", mh_tab._save_status_lbl.text())
+
+                img = QImage(QSize(1180, 770), QImage.Format_ARGB32)
+                win.render(img)
+                self.assertFalse(img.isNull())
+                self.assertGreater(win._opt_deps_rows.count(), 0)
+                win.close()
+            finally:
+                if old_xdg is None:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = old_xdg
+
+
+class GameSirExtraButtonsTests(unittest.TestCase):
+    def test_gamesir_uses_xbox_family_and_two_extra_buttons(self) -> None:
+        from antidrift.evdev_reader import (
+            ControllerState,
+            default_extra_keys_for_device,
+            detect_controller_family,
+        )
+        from antidrift.widgets.controller_widget import ControllerWidget
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QImage
+        from PySide6.QtWidgets import QApplication
+
+        self.assertEqual(detect_controller_family("Generic X-Box pad", "3537:1098"), "xbox")
+        self.assertEqual(detect_controller_family("GameSir-Nova 2 Lite", "3537:100f"), "xbox")
+        self.assertEqual(default_extra_keys_for_device("Generic X-Box pad", "3537:1098"), [704, 705])
+        self.assertEqual(default_extra_keys_for_device("GameSir-Nova 2 Lite", "3537:100f"), [704, 705])
+        self.assertEqual(default_extra_keys_for_device("Xbox Wireless Controller", "045e:0b12"), [])
+
+        app = QApplication.instance() or QApplication([])
+        preview = ControllerWidget()
+        preview.resize(620, 480)
+        preview.set_controller_state(
+            ControllerState(
+                mode="direct",
+                controller_family="xbox",
+                physical_name="Generic X-Box pad",
+                physical_vid_pid="3537:1098",
+                supported_extra_keys=[704, 705],
+                extra_buttons={704: False, 705: True},
+                battery_level=52,
+                battery_charging=False,
+            )
+        )
+        rects = preview._extra_badge_rects()
+        self.assertEqual([code for code, _ in rects], [704, 705])
+        img = QImage(QSize(620, 480), QImage.Format_ARGB32)
+        preview.render(img)
+        self.assertFalse(img.isNull())
+        preview.set_controller_state(
+            ControllerState(
+                mode="direct",
+                controller_family="xbox",
+                battery_level=100,
+                battery_charging=True,
+            )
+        )
+        preview.render(img)
+        app.processEvents()
+
+    def test_main_window_has_no_dedicated_gamesir_tab(self) -> None:
+        from PySide6.QtWidgets import QApplication
+        from antidrift.main_window import MainWindow
+
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            old_xdg = os.environ.get("XDG_CONFIG_HOME")
+            os.environ["XDG_CONFIG_HOME"] = tmp
+            try:
+                win = MainWindow(start_reader=False, enable_tray=False)
+                tab_titles = [
+                    win._main_tabs.tabText(i) for i in range(win._main_tabs.count())
+                ]
+                self.assertNotIn("GameSir", tab_titles)
+                self.assertFalse(hasattr(win, "_gamesir_tab"))
+                app.processEvents()
+                win.close()
+            finally:
+                if old_xdg is None:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = old_xdg
+
+
+    def test_battery_charging_indicator_and_sound_transitions(self) -> None:
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from antidrift.clips.sound_fx import (
+            ensure_battery_sound_assets,
+            ensure_connection_sound_assets,
+        )
+        from antidrift.evdev_reader import ControllerState, read_controller_battery
+        from antidrift.main_window import MainWindow
+
+        conn_assets = ensure_connection_sound_assets()
+        for key in ("connected", "disconnected"):
+            self.assertIn(key, conn_assets)
+            self.assertTrue(conn_assets[key].exists())
+            self.assertGreater(conn_assets[key].stat().st_size, 100)
+
+        with tempfile.TemporaryDirectory() as ps_tmp:
+            ps_root = Path(ps_tmp)
+            sys_bat = ps_root / "BAT0"
+            sys_bat.mkdir()
+            (sys_bat / "type").write_text("Battery\n", encoding="utf-8")
+            (sys_bat / "scope").write_text("System\n", encoding="utf-8")
+            (sys_bat / "capacity").write_text("90\n", encoding="utf-8")
+
+            xb_bat = ps_root / "hid-00:11:22:33:44:55-battery"
+            xb_bat.mkdir()
+            (xb_bat / "type").write_text("Battery\n", encoding="utf-8")
+            (xb_bat / "scope").write_text("Device\n", encoding="utf-8")
+            (xb_bat / "model_name").write_text("Xbox Wireless Controller\n", encoding="utf-8")
+            (xb_bat / "status").write_text("Discharging\n", encoding="utf-8")
+            (xb_bat / "capacity_level").write_text("Low\n", encoding="utf-8")
+
+            self.assertEqual(
+                read_controller_battery(
+                    "Xbox Wireless Controller", "045e:0b13", power_supply_root=ps_root
+                ),
+                (15, False),
+            )
+            (xb_bat / "capacity_level").write_text("Normal\n", encoding="utf-8")
+            self.assertEqual(
+                read_controller_battery(
+                    "Xbox Wireless Controller", "045e:0b13", power_supply_root=ps_root
+                ),
+                (50, False),
+            )
+
+        assets = ensure_battery_sound_assets()
+        for key in ("charging", "unplugged", "full", "low"):
+            self.assertIn(key, assets)
+            self.assertTrue(assets[key].exists())
+            self.assertGreater(assets[key].stat().st_size, 100)
+
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            old_xdg = os.environ.get("XDG_CONFIG_HOME")
+            os.environ["XDG_CONFIG_HOME"] = tmp
+            try:
+                win = MainWindow(start_reader=False, enable_tray=False)
+                events: list[str] = []
+                with (
+                    patch("antidrift.main_window.play_battery_charging_chime", side_effect=lambda: events.append("charging")),
+                    patch("antidrift.main_window.play_battery_unplugged_chime", side_effect=lambda: events.append("unplugged")),
+                    patch("antidrift.main_window.play_battery_full_chime", side_effect=lambda: events.append("full")),
+                    patch("antidrift.main_window.play_battery_low_chime", side_effect=lambda: events.append("low")),
+                ):
+                    def feed(lvl: int, chg: bool) -> None:
+                        win._check_battery_sounds(
+                            ControllerState(
+                                physical_stable_id="pad1",
+                                battery_level=lvl,
+                                battery_charging=chg,
+                            )
+                        )
+
+                    feed(60, False)
+                    self.assertEqual(events, [])
+                    feed(18, False)
+                    feed(15, False)  # should not spam low alert twice
+                    feed(15, True)   # plugged in
+                    feed(100, True)  # reached 100%
+                    feed(100, True)  # should not spam full alert twice
+                    feed(100, False) # unplugged
+                    self.assertEqual(events, ["low", "charging", "full", "unplugged"])
+
+                conn_events: list[str] = []
+                with (
+                    patch("antidrift.main_window.play_controller_connected_chime", side_effect=lambda: conn_events.append("connected")),
+                    patch("antidrift.main_window.play_controller_disconnected_chime", side_effect=lambda: conn_events.append("disconnected")),
+                ):
+                    win._check_connection_sounds(ControllerState(mode="direct"))
+                    win._check_connection_sounds(ControllerState(mode="disconnected"))
+                    win._check_connection_sounds(ControllerState(mode="disconnected"))
+                    win._check_connection_sounds(ControllerState(mode="virtual"))
+                    self.assertEqual(conn_events, ["disconnected", "connected"])
+
+                from antidrift.clips.sound_fx import (
+                    SOUND_PROFILES,
+                    ensure_profile_sound_assets,
+                    get_sound_profile,
+                )
+                from antidrift.profiles import load_profile_store
+
+                profile_ids = [pid for pid, _ in SOUND_PROFILES]
+                for required in ("frutiger", "switch", "ps2"):
+                    self.assertIn(required, profile_ids)
+                    p_assets = ensure_profile_sound_assets(required)
+                    self.assertEqual(
+                        set(p_assets.keys()),
+                        {"charging", "unplugged", "full", "low", "connected", "disconnected"},
+                    )
+                    for wav in p_assets.values():
+                        self.assertTrue(wav.exists())
+                        self.assertGreater(wav.stat().st_size, 100)
+
+                ps2_idx = win._sound_profile_combo.findData("ps2")
+                self.assertGreaterEqual(ps2_idx, 0)
+                win._sound_profile_combo.setCurrentIndex(ps2_idx)
+                self.assertEqual(get_sound_profile(), "ps2")
+                reloaded = load_profile_store()
+                self.assertEqual(reloaded.sound_profile, "ps2")
+
+                from antidrift.main_window import UI_THEME_OPTIONS, build_app_stylesheet
+
+                for tid, _ in UI_THEME_OPTIONS:
+                    qss = build_app_stylesheet(tid)
+                    self.assertIn("QMainWindow", qss)
+                nord_idx = win._theme_combo.findData("nord_slate")
+                self.assertGreaterEqual(nord_idx, 0)
+                win._theme_combo.setCurrentIndex(nord_idx)
+                reloaded2 = load_profile_store()
+                self.assertEqual(reloaded2.ui_theme, "nord_slate")
+                app.processEvents()
                 win.close()
             finally:
                 if old_xdg is None:
