@@ -84,6 +84,9 @@ class MicConsoleConfig:
     comp_pct: int = 20            # 0..100%
 
     noise_reduction: bool = True
+    nr_mode: str = "rnnoise"       # "rnnoise" (OBS Avanzado) | "speex" (OBS Normal)
+    speex_level_db: int = -30      # -60..0 dB (OBS Speex default = -30 dB)
+    rnnoise_vad_pct: int = 45      # 0..95 % (RNNoise VAD voice isolation)
     muted: bool = False
 
     def sanitized(self) -> "MicConsoleConfig":
@@ -98,6 +101,10 @@ class MicConsoleConfig:
         self.gate_threshold_db = max(-70, min(-15, int(self.gate_threshold_db)))
         self.comp_pct = max(0, min(100, int(self.comp_pct)))
         self.noise_reduction = bool(self.noise_reduction)
+        if self.nr_mode not in ("rnnoise", "speex"):
+            self.nr_mode = "rnnoise"
+        self.speex_level_db = max(-60, min(0, int(self.speex_level_db)))
+        self.rnnoise_vad_pct = max(0, min(95, int(self.rnnoise_vad_pct)))
         self.muted = bool(self.muted)
         if not self.voice_mode:
             self.voice_mode = "Primal Sound"
@@ -110,6 +117,16 @@ def compute_mic_dsp_params(cfg: MicConsoleConfig) -> dict[str, float]:
 
     # High-pass filter cuts desk thumps / AC hum when noise reduction is enabled
     hp_freq = 115.0 if c.noise_reduction else 25.0
+
+    # OBS Noise Suppression modes:
+    # - "rnnoise" (OBS Avanzado): neural net active (Dry Mix = 0.0), Speex bypassed
+    # - "speex"   (OBS Normal):   SpeexDSP active (Bypass = 0.0), RNNoise dry passthrough
+    rnnoise_active = c.noise_reduction and c.nr_mode == "rnnoise"
+    speex_active = c.noise_reduction and c.nr_mode == "speex"
+    rnnoise_dry_mix = 0.0 if rnnoise_active else 1.0
+    rnnoise_vad = float(c.rnnoise_vad_pct) if rnnoise_active else 0.0
+    speex_bypass = 0.0 if speex_active else 1.0
+    speex_suppress_db = float(c.speex_level_db)
 
     # Gate (gate_1410.so): Output select 0 = active gate, 1 = bypass
     gate_bypass = 0.0 if c.noise_reduction else 1.0
@@ -137,6 +154,10 @@ def compute_mic_dsp_params(cfg: MicConsoleConfig) -> dict[str, float]:
 
     return {
         "hp_freq": hp_freq,
+        "rnnoise_dry_mix": rnnoise_dry_mix,
+        "rnnoise_vad_pct": rnnoise_vad,
+        "speex_bypass": speex_bypass,
+        "speex_suppress_db": speex_suppress_db,
         "gate_bypass": gate_bypass,
         "gate_thresh_db": gate_thresh,
         "bass_db": float(c.bass_db),

@@ -27,15 +27,12 @@ MIC_PID_PATH = MIC_DIR / "mic-pipewire.pid"
 MIC_SERVICE_NAME = "antidrift-mic.service"
 MIC_SERVICE_PATH = Path.home() / ".config" / "systemd" / "user" / MIC_SERVICE_NAME
 
+_NATIVE_LADSPA_DIR = Path(__file__).resolve().parent / "native"
 _LADSPA_DIRS = (
+    str(_NATIVE_LADSPA_DIR),
     "/usr/lib/ladspa",
     "/usr/lib64/ladspa",
     "/usr/lib/x86_64-linux-gnu/ladspa",
-)
-_AEC_DIRS = (
-    "/usr/lib/x86_64-linux-gnu/spa-0.2/aec",
-    "/usr/lib/spa-0.2/aec",
-    "/usr/lib64/spa-0.2/aec",
 )
 
 
@@ -71,15 +68,29 @@ def _run(cmd: list[str], timeout: float = 4.0) -> tuple[int, str, str]:
 
 
 def _find_ladspa_plugin(filename: str) -> str | None:
+    if filename == "obs_speex_ladspa.so":
+        target_so = _NATIVE_LADSPA_DIR / "obs_speex_ladspa.so"
+        src_c = _NATIVE_LADSPA_DIR / "obs_speex_ladspa.c"
+        if not target_so.exists() and src_c.exists() and shutil.which("gcc"):
+            _run(
+                [
+                    "gcc",
+                    "-O3",
+                    "-shared",
+                    "-fPIC",
+                    str(src_c),
+                    "-ldl",
+                    "-lm",
+                    "-o",
+                    str(target_so),
+                ],
+                timeout=10.0,
+            )
     for base in _LADSPA_DIRS:
         cand = Path(base) / filename
         if cand.exists():
             return str(cand)
     return None
-
-
-def _has_webrtc_aec() -> bool:
-    return any((Path(base) / "libspa-aec-webrtc.so").exists() for base in _AEC_DIRS)
 
 
 def _is_pipewire_session() -> bool:
@@ -239,14 +250,15 @@ def unmute_physical_source(source_name: str) -> None:
 
 
 def generate_pipewire_mic_conf(cfg: MicConsoleConfig, target_source: str = "") -> str:
-    """Generate PipeWire filter-chain (+ WebRTC NR + monitor) config for V8S mic console."""
+    """Generate PipeWire filter-chain config with OBS RNNoise, OBS Speex, EQ & Monitor."""
     dsp = compute_mic_dsp_params(cfg)
 
+    rnnoise_so = _find_ladspa_plugin("librnnoise_ladspa.so")
+    speex_so = _find_ladspa_plugin("obs_speex_ladspa.so")
     gate_so = _find_ladspa_plugin("gate_1410.so")
     comp_so = _find_ladspa_plugin("sc4m_1916.so")
     echo_so = _find_ladspa_plugin("plate_1423.so")
     limit_so = _find_ladspa_plugin("fast_lookahead_limiter_1913.so")
-    use_aec = bool(cfg.noise_reduction and _has_webrtc_aec())
 
     # ── Build linear voice DSP graph nodes ──
     nodes: list[str] = [
@@ -257,6 +269,21 @@ def generate_pipewire_mic_conf(cfg: MicConsoleConfig, target_source: str = "") -
         ("mic_in:In", "mic_in:Out"),
         ("mic_hp:In", "mic_hp:Out"),
     ]
+
+    if rnnoise_so:
+        nodes.append(
+            f'                    {{ type = ladspa name = mic_rnnoise plugin = "{rnnoise_so}" label = "noise_suppressor_mono" control = {{ '
+            f'"VAD Threshold (%)" = {dsp["rnnoise_vad_pct"]:.1f} "VAD Grace Period (ms)" = 200.0 '
+            f'"Retroactive VAD Grace (ms)" = 20.0 "Dry Mix" = {dsp["rnnoise_dry_mix"]:.2f} }} }}'
+        )
+        chain_ports.append(("mic_rnnoise:Input", "mic_rnnoise:Output"))
+
+    if speex_so:
+        nodes.append(
+            f'                    {{ type = ladspa name = mic_speex plugin = "{speex_so}" label = "obs_speex_denoise" control = {{ '
+            f'"Suppression Level (dB)" = {dsp["speex_suppress_db"]:.1f} "Bypass" = {dsp["speex_bypass"]:.1f} }} }}'
+        )
+        chain_ports.append(("mic_speex:Input", "mic_speex:Output"))
 
     if gate_so:
         nodes.append(
@@ -319,7 +346,7 @@ def generate_pipewire_mic_conf(cfg: MicConsoleConfig, target_source: str = "") -
         links.append(f'                    {{ output = "{last_out}" input = "mic_split_r:In" }}')
         graph_outputs = f'[ "{last_out}" "mic_split_r:Out" ]'
 
-    # ── Capture source target: WebRTC echo-cancel -> physical mic OR direct physical mic ──
+    # ── Capture directly from physical mic (OBS RNNoise & Speex live inside filter-chain) ──
     modules: list[str] = [
         "    { name = libpipewire-module-rt\n        args = { nice.level = -11 }\n        flags = [ ifexists nofail ]\n    }",
         "    { name = libpipewire-module-protocol-native }",
@@ -327,48 +354,7 @@ def generate_pipewire_mic_conf(cfg: MicConsoleConfig, target_source: str = "") -
         "    { name = libpipewire-module-adapter }",
     ]
 
-    if use_aec:
-        aec_target_line = f'                target.object = "{target_source}"\n' if target_source else ""
-        modules.append(
-            "    { name = libpipewire-module-echo-cancel\n"
-            "        args = {\n"
-            "            library.name = aec/libspa-aec-webrtc\n"
-            "            aec.args = {\n"
-            "                webrtc.gain_control = false\n"
-            "                webrtc.noise_suppression = true\n"
-            "                webrtc.voice_detection = true\n"
-            "                webrtc.extended_filter = true\n"
-            "            }\n"
-            "            capture.props = {\n"
-            f'                node.name = "{MIC_AEC_CAP_NAME}"\n'
-            "                node.passive = true\n"
-            "                node.dont-reconnect = true\n"
-            f"{aec_target_line}"
-            "            }\n"
-            "            source.props = {\n"
-            f'                node.name = "{MIC_AEC_SOURCE_NAME}"\n'
-            '                node.description = "Anti-Drift AEC Raw"\n'
-            "                node.passive = true\n"
-            "                node.virtual = true\n"
-            "            }\n"
-            "            sink.props = {\n"
-            '                node.name = "antidrift_mic_aec_sink"\n'
-            "                node.passive = true\n"
-            "                node.virtual = true\n"
-            "            }\n"
-            "            playback.props = {\n"
-            '                node.name = "antidrift_mic_aec_play"\n'
-            "                node.passive = true\n"
-            "                node.dont-reconnect = true\n"
-            "            }\n"
-            "        }\n"
-            "    }"
-        )
-        chain_target = MIC_AEC_SOURCE_NAME
-    else:
-        chain_target = target_source
-
-    target_line = f'                target.object  = "{chain_target}"\n' if chain_target else ""
+    target_line = f'                target.object  = "{target_source}"\n' if target_source else ""
     nodes_block = "\n".join(nodes)
     links_block = "\n".join(links)
 
@@ -481,14 +467,31 @@ def _find_node_by_name(node_name: str) -> dict | None:
 
 
 def _find_capture_target_object() -> str:
-    """Return physical target object currently wired to mic capture (or via AEC node)."""
-    aec_node = _find_node_by_name(MIC_AEC_CAP_NAME)
-    if aec_node is not None:
-        return str(aec_node.get("info", {}).get("props", {}).get("target.object") or "")
+    """Return physical target object currently wired to mic capture."""
     cap_node = _find_node_by_name(MIC_CAP_NAME)
     if cap_node is None:
         return ""
     return str(cap_node.get("info", {}).get("props", {}).get("target.object") or "")
+
+
+def _node_has_obs_nr_graph(cap_node: dict | None) -> bool:
+    """Check whether live capture node already hosts OBS RNNoise & Speex DSP controls."""
+    if not isinstance(cap_node, dict):
+        return False
+    props_list = ((cap_node.get("info") or {}).get("params") or {}).get("Props") or []
+    joined: set[str] = set()
+    for entry in props_list:
+        if isinstance(entry, dict):
+            for p in entry.get("params") or []:
+                if isinstance(p, str):
+                    joined.add(p)
+    need_rn = _find_ladspa_plugin("librnnoise_ladspa.so") is not None
+    need_sp = _find_ladspa_plugin("obs_speex_ladspa.so") is not None
+    if need_rn and "mic_rnnoise:Dry Mix" not in joined:
+        return False
+    if need_sp and "mic_speex:Suppression Level (dB)" not in joined:
+        return False
+    return True
 
 
 def apply_mic_live_params(cfg: MicConsoleConfig) -> bool:
@@ -510,6 +513,16 @@ def apply_mic_live_params(cfg: MicConsoleConfig) -> bool:
         f'"mic_treble:Gain" {dsp["treble_db"]:.2f}',
         f'"mic_gain:Mult" {dsp["output_mult"]:.4f}',
     ]
+    if _find_ladspa_plugin("librnnoise_ladspa.so"):
+        tokens.extend([
+            f'"mic_rnnoise:VAD Threshold (%)" {dsp["rnnoise_vad_pct"]:.1f}',
+            f'"mic_rnnoise:Dry Mix" {dsp["rnnoise_dry_mix"]:.2f}',
+        ])
+    if _find_ladspa_plugin("obs_speex_ladspa.so"):
+        tokens.extend([
+            f'"mic_speex:Suppression Level (dB)" {dsp["speex_suppress_db"]:.1f}',
+            f'"mic_speex:Bypass" {dsp["speex_bypass"]:.1f}',
+        ])
     if _find_ladspa_plugin("gate_1410.so"):
         tokens.extend([
             f'"mic_gate:Threshold (dB)" {dsp["gate_thresh_db"]:.1f}',
@@ -637,17 +650,19 @@ def start_or_update_mic(cfg: MicConsoleConfig, *, force_restart: bool = False) -
     MIC_CONF_PATH.write_text(generate_pipewire_mic_conf(cfg, target_source), encoding="utf-8")
 
     already_up = console_source_exists()
+    cap_node = _find_node_by_name(MIC_CAP_NAME) if already_up else None
     cur_target = _find_capture_target_object() if already_up else ""
-    aec_live = _find_node_by_name(MIC_AEC_CAP_NAME) is not None
-    want_aec = bool(cfg.noise_reduction and _has_webrtc_aec())
+    has_obs_nr = _node_has_obs_nr_graph(cap_node) if already_up else False
+    legacy_aec_up = _find_node_by_name(MIC_AEC_CAP_NAME) is not None
     mon_live = _find_node_by_name(MIC_MON_OUT_NAME) is not None
     want_mon = cfg.monitor_pct > 0
 
     needs_restart = (
         force_restart
         or not already_up
+        or legacy_aec_up
+        or not has_obs_nr
         or (target_source and cur_target != target_source)
-        or (aec_live != want_aec)
         or (mon_live != want_mon)
     )
 
@@ -687,7 +702,12 @@ def start_or_update_mic(cfg: MicConsoleConfig, *, force_restart: bool = False) -
     move_all_source_outputs_to(MIC_SOURCE_NAME)
     apply_mic_live_params(cfg)
 
-    nr_tag = " · Aislamiento WebRTC + Gate ON" if cfg.noise_reduction else " · Directo"
+    if not cfg.noise_reduction:
+        nr_tag = " · Directo (NR OFF)"
+    elif cfg.nr_mode == "speex":
+        nr_tag = f" · OBS Normal Speex ({cfg.speex_level_db} dB)"
+    else:
+        nr_tag = f" · OBS Avanzado RNNoise (VAD {cfg.rnnoise_vad_pct}%)"
     mute_tag = " [SILENCIADO]" if cfg.muted else ""
     return MicBackendStatus(
         active=True,

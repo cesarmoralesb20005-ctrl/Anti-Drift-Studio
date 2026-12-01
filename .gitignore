@@ -18,6 +18,7 @@ dist/
 # Compiled C binaries / objects
 *.o
 *.so
+!antidrift/audio/native/*.so
 *.out
 daemon/xbox-antidrift
 tests/bench_latency

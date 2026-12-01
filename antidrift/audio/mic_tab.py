@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -514,8 +515,8 @@ class MicConsoleTabWidget(QWidget):
         self._nr_btn.setObjectName("MiniPill")
         self._nr_btn.setCheckable(True)
         self._nr_btn.setToolTip(
-            "Activa supresión de ruido WebRTC + filtro paso alto 115 Hz + Noise Gate "
-            "para aislar tu voz y eliminar teclado/ventiladores."
+            "Activa el reductor de ruido estilo OBS (RNNoise avanzado IA o Speex normal) "
+            "+ filtro paso alto 115 Hz + Noise Gate."
         )
         self._nr_btn.toggled.connect(self._on_nr_toggled)
         hdr.addWidget(self._nr_btn)
@@ -554,6 +555,36 @@ class MicConsoleTabWidget(QWidget):
         self._meter = _MicMeterBar()
         dev_row.addWidget(self._meter)
         top_lay.addLayout(dev_row)
+
+        nr_row = QHBoxLayout()
+        nr_row.setSpacing(6)
+        nr_lbl = QLabel("Motor OBS Aislar Voz:")
+        nr_lbl.setStyleSheet("font-weight:700;")
+        nr_row.addWidget(nr_lbl)
+
+        self._nr_rnnoise_btn = QPushButton("Avanzado · RNNoise (OBS IA)")
+        self._nr_rnnoise_btn.setObjectName("MiniPill")
+        self._nr_rnnoise_btn.setCheckable(True)
+        self._nr_rnnoise_btn.setToolTip(
+            "Red neuronal RNNoise (calidad estudio OBS) · Ideal contra teclado, ventiladores y ruido ambiente."
+        )
+        self._nr_rnnoise_btn.clicked.connect(lambda: self._on_nr_mode_selected("rnnoise"))
+        nr_row.addWidget(self._nr_rnnoise_btn)
+
+        self._nr_speex_btn = QPushButton("Normal · Speex (OBS CPU Bajo)")
+        self._nr_speex_btn.setObjectName("MiniPill")
+        self._nr_speex_btn.setCheckable(True)
+        self._nr_speex_btn.setToolTip(
+            "SpeexDSP clásico de OBS (mínimo CPU) · Ajustable de -60 dB a 0 dB (default -30 dB)."
+        )
+        self._nr_speex_btn.clicked.connect(lambda: self._on_nr_mode_selected("speex"))
+        nr_row.addWidget(self._nr_speex_btn)
+
+        nr_hint = QLabel("Cambia en vivo sin cortar tu audio")
+        nr_hint.setObjectName("MutedNote")
+        nr_row.addWidget(nr_hint)
+        nr_row.addStretch(1)
+        top_lay.addLayout(nr_row)
 
         self._backend_note = QLabel(
             "Activa la consola para procesar Bass, Mid, Treble, Echo y Aislamiento de Voz en vivo "
@@ -631,6 +662,18 @@ class MicConsoleTabWidget(QWidget):
             "COMP", 0, 100, 20, scale=1.0, unit="%", accent="#8B5CF6", diameter=72
         )
 
+        # Symmetrical 8th slot holds the active OBS Noise Suppressor knob (RNNoise VAD vs Speex dB)
+        self._knob_rnnoise_vad = RotaryKnobWidget(
+            "RNNOISE VAD", 0, 95, 45, scale=1.0, unit="%", accent="#10B981", diameter=72
+        )
+        self._knob_speex = RotaryKnobWidget(
+            "OBS SPEEX", -60, 0, -30, scale=1.0, unit="dB", accent="#0EA5E9", diameter=72
+        )
+        self._obs_nr_stack = QStackedWidget()
+        self._obs_nr_stack.setFixedSize(self._knob_rnnoise_vad.size())
+        self._obs_nr_stack.addWidget(self._knob_rnnoise_vad)  # index 0: rnnoise
+        self._obs_nr_stack.addWidget(self._knob_speex)        # index 1: speex
+
         strip_knobs = [
             self._knob_treble,
             self._knob_mid,
@@ -642,6 +685,7 @@ class MicConsoleTabWidget(QWidget):
         ]
         for idx, knob in enumerate(strip_knobs):
             strip_grid.addWidget(knob, idx // 4, idx % 4)
+        strip_grid.addWidget(self._obs_nr_stack, 1, 3)
         knobs_row.addWidget(strip_frame, 1)
         mix_lay.addLayout(knobs_row)
 
@@ -656,6 +700,8 @@ class MicConsoleTabWidget(QWidget):
             self._knob_monitor,
             self._knob_gate,
             self._knob_comp,
+            self._knob_rnnoise_vad,
+            self._knob_speex,
         ]
         for knob in self._all_knobs:
             knob.valueChanged.connect(self._on_any_knob_changed)
@@ -713,7 +759,13 @@ class MicConsoleTabWidget(QWidget):
             self._knob_monitor.set_value_silent(c.monitor_pct)
             self._knob_gate.set_value_silent(c.gate_threshold_db)
             self._knob_comp.set_value_silent(c.comp_pct)
+            self._knob_rnnoise_vad.set_value_silent(c.rnnoise_vad_pct)
+            self._knob_speex.set_value_silent(c.speex_level_db)
             self._knob_gate.setEnabled(c.noise_reduction)
+            self._obs_nr_stack.setEnabled(c.noise_reduction)
+            self._obs_nr_stack.setCurrentIndex(1 if c.nr_mode == "speex" else 0)
+            self._nr_rnnoise_btn.setChecked(c.nr_mode != "speex")
+            self._nr_speex_btn.setChecked(c.nr_mode == "speex")
 
             for name, btn in self._mode_buttons.items():
                 btn.setChecked(name == c.voice_mode)
@@ -794,6 +846,8 @@ class MicConsoleTabWidget(QWidget):
         self._config.monitor_pct = self._knob_monitor.value()
         self._config.gate_threshold_db = self._knob_gate.value()
         self._config.comp_pct = self._knob_comp.value()
+        self._config.rnnoise_vad_pct = self._knob_rnnoise_vad.value()
+        self._config.speex_level_db = self._knob_speex.value()
         self._config.sanitized()
         return (prev_mon == 0) != (self._config.monitor_pct == 0)
 
@@ -801,9 +855,10 @@ class MicConsoleTabWidget(QWidget):
         if self._updating_ui:
             return
         mon_toggled = self._sync_config_from_knobs()
-        self._config.voice_mode = "Personalizado"
-        for btn in self._mode_buttons.values():
-            btn.setChecked(False)
+        if self.sender() not in (self._knob_rnnoise_vad, self._knob_speex):
+            self._config.voice_mode = "Personalizado"
+            for btn in self._mode_buttons.values():
+                btn.setChecked(False)
         self._save_timer.start()
         if self._config.enabled:
             if mon_toggled:
@@ -826,7 +881,20 @@ class MicConsoleTabWidget(QWidget):
         self._config.monitor_pct = 0
         self._config.muted = False
         self._config.noise_reduction = True
+        self._config.nr_mode = "rnnoise"
+        self._config.speex_level_db = -30
+        self._config.rnnoise_vad_pct = 45
         apply_preset_to_config(self._config, "Primal Sound")
+        self._apply_config_to_ui()
+        save_mic_config(self._config)
+        if self._config.enabled:
+            self._apply_backend_full()
+
+    def _on_nr_mode_selected(self, mode: str) -> None:
+        if self._updating_ui:
+            return
+        self._config.nr_mode = "speex" if mode == "speex" else "rnnoise"
+        self._config.noise_reduction = True
         self._apply_config_to_ui()
         save_mic_config(self._config)
         if self._config.enabled:
@@ -837,6 +905,7 @@ class MicConsoleTabWidget(QWidget):
             return
         self._config.noise_reduction = bool(checked)
         self._knob_gate.setEnabled(self._config.noise_reduction)
+        self._obs_nr_stack.setEnabled(self._config.noise_reduction)
         self._refresh_button_styles()
         save_mic_config(self._config)
         if self._config.enabled:

@@ -2351,14 +2351,26 @@ class GameSirExtraButtonsTests(unittest.TestCase):
 
             dsp_nr = compute_mic_dsp_params(loaded)
             self.assertEqual(dsp_nr["hp_freq"], 115.0)
+            self.assertEqual(dsp_nr["rnnoise_dry_mix"], 0.0)
+            self.assertEqual(dsp_nr["speex_bypass"], 1.0)
             self.assertEqual(dsp_nr["gate_bypass"], 0.0)
             self.assertGreater(dsp_nr["output_mult"], 1.5)
             self.assertGreater(dsp_nr["echo_wet"], 0.0)
             self.assertGreater(dsp_nr["monitor_mult"], 0.0)
 
+            loaded.nr_mode = "speex"
+            loaded.speex_level_db = -35
+            dsp_sp = compute_mic_dsp_params(loaded)
+            self.assertEqual(dsp_sp["rnnoise_dry_mix"], 1.0)
+            self.assertEqual(dsp_sp["speex_bypass"], 0.0)
+            self.assertEqual(dsp_sp["speex_suppress_db"], -35.0)
+            loaded.nr_mode = "rnnoise"
+
             loaded.noise_reduction = False
             dsp_raw = compute_mic_dsp_params(loaded)
             self.assertEqual(dsp_raw["hp_freq"], 25.0)
+            self.assertEqual(dsp_raw["rnnoise_dry_mix"], 1.0)
+            self.assertEqual(dsp_raw["speex_bypass"], 1.0)
             self.assertEqual(dsp_raw["gate_bypass"], 1.0)
 
             loaded.muted = True
@@ -2376,6 +2388,8 @@ class GameSirExtraButtonsTests(unittest.TestCase):
                 loaded, target_source="alsa_input.usb-MV-SILICON_V8S_20190808-00.analog-stereo"
             )
             self.assertIn(MIC_SOURCE_NAME, conf_nr)
+            self.assertIn("mic_rnnoise", conf_nr)
+            self.assertIn("mic_speex", conf_nr)
             self.assertIn("mic_bass", conf_nr)
             self.assertIn("mic_treble", conf_nr)
             self.assertIn("antidrift_mic_monitor_out", conf_nr)
@@ -2525,10 +2539,22 @@ class GameSirExtraButtonsTests(unittest.TestCase):
                 self.assertGreater(vals[1], vals[0])
                 self.assertGreater(vals[2], vals[1])
 
+                # Switch between OBS Advanced (RNNoise) and OBS Normal (Speex)
+                self.assertEqual(mic_ui._obs_nr_stack.currentIndex(), 0)
+                mic_ui._nr_speex_btn.click()
+                self.assertEqual(mic_ui._config.nr_mode, "speex")
+                self.assertEqual(mic_ui._obs_nr_stack.currentIndex(), 1)
+                mic_ui._knob_speex.setValue(-42)
+                self.assertEqual(mic_ui._config.speex_level_db, -42)
+                mic_ui._nr_rnnoise_btn.click()
+                self.assertEqual(mic_ui._config.nr_mode, "rnnoise")
+                self.assertEqual(mic_ui._obs_nr_stack.currentIndex(), 0)
+
                 # Toggle noise reduction & mute
                 mic_ui._nr_btn.setChecked(False)
                 self.assertFalse(mic_ui._config.noise_reduction)
                 self.assertFalse(mic_ui._knob_gate.isEnabled())
+                self.assertFalse(mic_ui._obs_nr_stack.isEnabled())
                 mic_ui._mute_btn.setChecked(True)
                 self.assertTrue(mic_ui._config.muted)
 
