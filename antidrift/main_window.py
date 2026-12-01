@@ -1162,6 +1162,32 @@ class MainWindow(QMainWindow):
         self._swap_nintendo_chk.toggled.connect(self._on_swap_nintendo_changed)
         resp_row.addWidget(self._swap_nintendo_chk)
         lat_lay.addLayout(resp_row)
+
+        aim_row = QHBoxLayout()
+        aim_row.setSpacing(8)
+        self._precision_aim_chk = QCheckBox("Modo Apuntado Preciso (LT → RS)")
+        self._precision_aim_chk.setToolTip(
+            "Al mantener presionado el gatillo izquierdo (LT), reduce la sensibilidad del stick derecho para apuntar con máxima precisión"
+        )
+        self._precision_aim_chk.toggled.connect(self._on_precision_aim_toggled)
+        aim_row.addWidget(self._precision_aim_chk)
+
+        self._precision_aim_slider = QSlider(Qt.Horizontal)
+        self._precision_aim_slider.setRange(15, 80)
+        self._precision_aim_slider.setSingleStep(5)
+        self._precision_aim_slider.setValue(35)
+        self._precision_aim_slider.setToolTip(
+            "Sensibilidad del stick derecho al apuntar con LT (15% = muy lento y preciso)"
+        )
+        self._precision_aim_slider.valueChanged.connect(self._on_precision_aim_scale_changed)
+        aim_row.addWidget(self._precision_aim_slider, 1)
+
+        self._precision_aim_lbl = QLabel("35%")
+        self._precision_aim_lbl.setMinimumWidth(38)
+        self._precision_aim_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        aim_row.addWidget(self._precision_aim_lbl)
+        lat_lay.addLayout(aim_row)
+
         lay.addWidget(lat_card)
 
         # Collapsible Advanced Controls (Outer Edge Anti-Slowturn, Debounce, Rumble, Manual Centers)
@@ -2325,6 +2351,11 @@ class MainWindow(QMainWindow):
 
             self._sync_trigger_widgets(cfg)
             self._sync_wheel_widgets(cfg)
+            self._precision_aim_chk.setChecked(bool(cfg.precision_aim))
+            aim_pct = max(15, min(80, round(cfg.precision_aim_scale * 100)))
+            self._precision_aim_slider.setValue(aim_pct)
+            self._precision_aim_slider.setEnabled(bool(cfg.precision_aim))
+            self._precision_aim_lbl.setText(f"{aim_pct}%")
         finally:
             self._syncing_widgets = False
 
@@ -2641,6 +2672,20 @@ class MainWindow(QMainWindow):
             btn.blockSignals(True)
             btn.setChecked(v == curve_val)
             btn.blockSignals(False)
+        self._sync_previews()
+
+    def _on_precision_aim_toggled(self, checked: bool) -> None:
+        self._precision_aim_slider.setEnabled(bool(checked))
+        if self._syncing_widgets:
+            return
+        self._config.precision_aim = bool(checked)
+        self._sync_previews()
+
+    def _on_precision_aim_scale_changed(self, val: int) -> None:
+        self._precision_aim_lbl.setText(f"{int(val)}%")
+        if self._syncing_widgets:
+            return
+        self._config.precision_aim_scale = round(max(0.15, min(0.85, val / 100.0)), 2)
         self._sync_previews()
 
     def _on_wheel_mode_selected(self, mode_id: str) -> None:

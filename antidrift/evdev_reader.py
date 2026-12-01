@@ -1638,6 +1638,9 @@ class ControllerReaderThread(QThread):
                             cfg.dz_mode,
                             cfg.outer_comp_r,
                         )
+                        if cfg.precision_aim and state.raw_lt >= 180:
+                            ox_r = round(ox_r * cfg.precision_aim_scale)
+                            oy_r = round(oy_r * cfg.precision_aim_scale)
                         out_lt = compute_trigger_output(
                             state.raw_lt,
                             cfg.lt_dz,

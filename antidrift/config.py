@@ -52,6 +52,8 @@ class AntiDriftConfig:
     debounce_ms: int = 0
     rumble_gain: int = 100
     swap_nintendo: bool = False
+    precision_aim: bool = False
+    precision_aim_scale: float = 0.35
     multi_controller: bool = True
     device_path: str = "auto"
     virtual_name: str = DEFAULT_VIRTUAL_NAME
@@ -133,6 +135,8 @@ class AntiDriftConfig:
             debounce_ms=max(0, min(80, int(self.debounce_ms))),
             rumble_gain=max(0, min(100, int(self.rumble_gain))),
             swap_nintendo=bool(self.swap_nintendo),
+            precision_aim=bool(self.precision_aim),
+            precision_aim_scale=round(max(0.15, min(0.85, float(self.precision_aim_scale))), 2),
             multi_controller=bool(self.multi_controller),
             device_path=(self.device_path or "auto").strip(),
             virtual_name=sanitize_virtual_name(self.virtual_name),
@@ -244,6 +248,10 @@ def _apply_kv_to_config(cfg: AntiDriftConfig, key: str, val_str: str) -> None:
         cfg.rumble_gain = int(val)
     elif key == "swap_nintendo":
         cfg.swap_nintendo = bool(int(val))
+    elif key == "precision_aim":
+        cfg.precision_aim = bool(int(val))
+    elif key == "precision_aim_scale":
+        cfg.precision_aim_scale = val
     elif key == "multi_controller":
         cfg.multi_controller = bool(int(val))
     elif key == "wheel_rotation_deg":
@@ -336,6 +344,8 @@ def _format_config_lines(cfg: AntiDriftConfig, include_global_routing: bool = Tr
         f"debounce_ms = {clean.debounce_ms}",
         f"rumble_gain = {clean.rumble_gain}",
         f"swap_nintendo = {1 if clean.swap_nintendo else 0}",
+        f"precision_aim = {1 if clean.precision_aim else 0}",
+        f"precision_aim_scale = {clean.precision_aim_scale:.2f}",
         f"virtual_name = {clean.virtual_name}",
         f"wheel_mode = {clean.wheel_mode}",
         f"wheel_rotation_deg = {clean.wheel_rotation_deg}",

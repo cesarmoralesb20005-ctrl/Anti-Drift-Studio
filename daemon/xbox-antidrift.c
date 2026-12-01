@@ -144,6 +144,8 @@ typedef struct {
     int debounce_ms;
     int rumble_gain;    /* 0..100 */
     int swap_nintendo;  /* 0 or 1 */
+    int precision_aim;  /* 0 or 1 */
+    double precision_aim_scale; /* 0.15..0.85 */
     int multi_controller; /* 1=protect all connected controllers, 0=only device_path */
     int wheel_mode;         /* 0=auto, 1=wheel, 2=gamepad */
     int wheel_rotation_deg; /* 180..1080 */
@@ -181,6 +183,8 @@ static void init_default_config(Config *cfg) {
     cfg->dz_mode = 1; /* radial */
     cfg->response_curve = 1.0;
     cfg->rumble_gain = 100;
+    cfg->precision_aim = 0;
+    cfg->precision_aim_scale = 0.35;
     cfg->multi_controller = 1;
     cfg->lt_max = 1.00;
     cfg->rt_max = 1.00;
@@ -243,6 +247,8 @@ static void apply_kv_to_config(Config *cfg, const char *key, const char *raw_val
         if (cfg->rumble_gain > 100) cfg->rumble_gain = 100;
     }
     else if (strcmp(key, "swap_nintendo") == 0) cfg->swap_nintendo = ((int)val != 0);
+    else if (strcmp(key, "precision_aim") == 0) cfg->precision_aim = ((int)val != 0);
+    else if (strcmp(key, "precision_aim_scale") == 0) cfg->precision_aim_scale = fmax(0.15, fmin(0.85, val));
     else if (strcmp(key, "multi_controller") == 0) cfg->multi_controller = ((int)val != 0);
     else if (strcmp(key, "wheel_mode") == 0) {
         if (strcmp(strval, "wheel") == 0) cfg->wheel_mode = 1;
@@ -1501,6 +1507,10 @@ static void emit_corrected_sticks(PadInstance *pad, int which) {
                 normalize_axis(rt->raw_ry, cfg->center_ry),
                 cfg->dz_r, cfg->dz_mode, cfg->outer_comp_r,
                 cfg->response_curve, &ox, &oy);
+            if (cfg->precision_aim && rt->phys_lt >= 180) {
+                ox = (int)llround((double)ox * cfg->precision_aim_scale);
+                oy = (int)llround((double)oy * cfg->precision_aim_scale);
+            }
             emit_ev(pad, EV_ABS, ABS_RX, ox);
             emit_ev(pad, EV_ABS, ABS_RY, oy);
         }
@@ -2157,6 +2167,7 @@ static int process_pad_events(PadInstance *pad) {
                 } else if (ev.code == hm->lt_code) {
                     rt->phys_lt = scale_trig_to_1023(ev.value, hm->lt_min, hm->lt_max);
                     if (!wheel_combined_active(pad)) emit_pedals(pad);
+                    if (cfg->precision_aim) pad->dirty_r = 1;
                 } else if (ev.code == hm->rt_code) {
                     rt->phys_rt = scale_trig_to_1023(ev.value, hm->rt_min, hm->rt_max);
                     if (!wheel_combined_active(pad)) emit_pedals(pad);
