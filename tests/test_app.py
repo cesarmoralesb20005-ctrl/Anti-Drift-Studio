@@ -2162,24 +2162,35 @@ class GameSirExtraButtonsTests(unittest.TestCase):
                 self.assertNotIn("GameSir", tab_titles)
                 self.assertFalse(hasattr(win, "_gamesir_tab"))
 
-                # Top tabs anchored above workspace & controller shown ONLY on Arreglar Drift
+                # Top tabs anchored above workspace; controller ONLY on Arreglar Drift,
+                # MangoHud preview ONLY on MangoHud (HUD).
                 win.show()
                 app.processEvents()
                 self.assertTrue(win._left_drawer.isVisibleTo(win))
+                self.assertFalse(win._mh_drawer.isVisibleTo(win))
                 self.assertLess(win._main_tabs.mapTo(win, win._main_tabs.rect().topLeft()).y(), win._pages_stack.mapTo(win, win._pages_stack.rect().topLeft()).y())
 
                 for tab_idx in range(1, win._main_tabs.count()):
                     win._main_tabs.setCurrentIndex(tab_idx)
                     app.processEvents()
                     self.assertFalse(win._left_drawer.isVisibleTo(win))
+                    self.assertEqual(win._mh_drawer.isVisibleTo(win), tab_idx == win._mh_tab_idx)
 
                 win._main_tabs.setCurrentIndex(0)
                 app.processEvents()
                 self.assertTrue(win._left_drawer.isVisibleTo(win))
+                self.assertFalse(win._mh_drawer.isVisibleTo(win))
 
-                # Also test animated transition setup explicitly
+                # Also test animated drawer & page crossfade transition explicitly
                 old_qpa = os.environ.pop("QT_QPA_PLATFORM", None)
                 try:
+                    win._main_tabs.setCurrentIndex(win._mh_tab_idx)
+                    self.assertIsNotNone(win._pages_stack._page_anim)
+                    self.assertIsNotNone(win._mh_drawer._anim_group)
+                    win._pages_stack._page_anim.setCurrentTime(250)
+                    win._mh_drawer._anim_group.setCurrentTime(300)
+                    app.processEvents()
+
                     win._apply_controller_panel_visibility(False, animate=True)
                     self.assertIsNotNone(win._panel_anim_group)
                     win._panel_anim_group.setCurrentTime(300)

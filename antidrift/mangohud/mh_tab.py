@@ -467,6 +467,21 @@ class MangoHudTabWidget(QWidget):
         self._apply_config_to_widgets()
         self.refresh_installation_status()
 
+    def take_preview_panel(self) -> QWidget:
+        """Detach the live MangoHud preview card into a standalone fixed drawer panel."""
+        if getattr(self, "_preview_host_panel", None) is not None:
+            return self._preview_host_panel
+        self._top_split.removeWidget(self._prev_card)
+        panel = QWidget()
+        panel.setObjectName("PageCanvas")
+        p_lay = QVBoxLayout(panel)
+        p_lay.setContentsMargins(0, 0, 6, 0)
+        p_lay.setSpacing(10)
+        self._preview.setMinimumHeight(340)
+        p_lay.addWidget(self._prev_card, 1)
+        self._preview_host_panel = panel
+        return panel
+
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 6, 0, 0)
@@ -558,6 +573,9 @@ class MangoHudTabWidget(QWidget):
 
         top_split.addWidget(mode_card, 1)
         top_split.addWidget(prev_card, 1)
+        self._top_split = top_split
+        self._prev_card = prev_card
+        self._preview_host_panel = None
         lay.addLayout(top_split)
 
         # Card 2: Step 2 (Pick your game or window — dead simple)
