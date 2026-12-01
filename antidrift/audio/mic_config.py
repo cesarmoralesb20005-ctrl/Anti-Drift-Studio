@@ -87,6 +87,15 @@ class MicConsoleConfig:
     nr_mode: str = "rnnoise"       # "rnnoise" (OBS Avanzado) | "speex" (OBS Normal)
     speex_level_db: int = -30      # -60..0 dB (OBS Speex default = -30 dB)
     rnnoise_vad_pct: int = 45      # 0..95 % (RNNoise VAD voice isolation)
+
+    # OBS-style Hysteresis Noise Gate (Puerta Antirruidos)
+    gate_enabled: bool = True
+    gate_open_db: int = -30        # -80..0 dB (threshold to open mic)
+    gate_close_db: int = -38       # -85..-2 dB (threshold to close mic)
+    gate_attack_ms: int = 20       # 1..250 ms
+    gate_hold_ms: int = 200        # 0..1000 ms
+    gate_release_ms: int = 160     # 5..1000 ms
+
     muted: bool = False
 
     def sanitized(self) -> "MicConsoleConfig":
@@ -105,6 +114,14 @@ class MicConsoleConfig:
             self.nr_mode = "rnnoise"
         self.speex_level_db = max(-60, min(0, int(self.speex_level_db)))
         self.rnnoise_vad_pct = max(0, min(95, int(self.rnnoise_vad_pct)))
+        self.gate_enabled = bool(self.gate_enabled)
+        self.gate_open_db = max(-80, min(0, int(self.gate_open_db)))
+        self.gate_close_db = max(-85, min(-2, int(self.gate_close_db)))
+        if self.gate_close_db > self.gate_open_db - 2:
+            self.gate_close_db = max(-85, self.gate_open_db - 2)
+        self.gate_attack_ms = max(1, min(250, int(self.gate_attack_ms)))
+        self.gate_hold_ms = max(0, min(1000, int(self.gate_hold_ms)))
+        self.gate_release_ms = max(5, min(1000, int(self.gate_release_ms)))
         self.muted = bool(self.muted)
         if not self.voice_mode:
             self.voice_mode = "Primal Sound"
@@ -115,8 +132,8 @@ def compute_mic_dsp_params(cfg: MicConsoleConfig) -> dict[str, float]:
     """Compute exact PipeWire filter-chain & LADSPA parameters from MicConsoleConfig."""
     c = MicConsoleConfig(**asdict(cfg)).sanitized()
 
-    # High-pass filter cuts desk thumps / AC hum when noise reduction is enabled
-    hp_freq = 115.0 if c.noise_reduction else 25.0
+    # High-pass filter cuts desk thumps / AC hum when noise reduction or gate is active
+    hp_freq = 115.0 if (c.noise_reduction or c.gate_enabled) else 25.0
 
     # OBS Noise Suppression modes:
     # - "rnnoise" (OBS Avanzado): neural net active (Dry Mix = 0.0), Speex bypassed
@@ -128,9 +145,12 @@ def compute_mic_dsp_params(cfg: MicConsoleConfig) -> dict[str, float]:
     speex_bypass = 0.0 if speex_active else 1.0
     speex_suppress_db = float(c.speex_level_db)
 
-    # Gate (gate_1410.so): Output select 0 = active gate, 1 = bypass
-    gate_bypass = 0.0 if c.noise_reduction else 1.0
-    gate_thresh = float(c.gate_threshold_db)
+    # OBS Hysteresis Noise Gate (obs_gate_ladspa.so -> digital zero silence when closed)
+    obs_gate_bypass = 0.0 if c.gate_enabled else 1.0
+
+    # Legacy gate_1410 fallback parameters (only used if obs_gate_ladspa.so missing)
+    gate_bypass = 0.0 if c.gate_enabled else 1.0
+    gate_thresh = float(c.gate_close_db)
 
     # Compressor (sc4m_1916.so): gentle voice leveling + presence makeup
     comp_t = max(0.0, min(1.0, c.comp_pct / 100.0))
@@ -158,6 +178,12 @@ def compute_mic_dsp_params(cfg: MicConsoleConfig) -> dict[str, float]:
         "rnnoise_vad_pct": rnnoise_vad,
         "speex_bypass": speex_bypass,
         "speex_suppress_db": speex_suppress_db,
+        "obs_gate_bypass": obs_gate_bypass,
+        "obs_gate_open_db": float(c.gate_open_db),
+        "obs_gate_close_db": float(c.gate_close_db),
+        "obs_gate_attack_ms": float(c.gate_attack_ms),
+        "obs_gate_hold_ms": float(c.gate_hold_ms),
+        "obs_gate_release_ms": float(c.gate_release_ms),
         "gate_bypass": gate_bypass,
         "gate_thresh_db": gate_thresh,
         "bass_db": float(c.bass_db),

@@ -2367,11 +2367,14 @@ class GameSirExtraButtonsTests(unittest.TestCase):
             loaded.nr_mode = "rnnoise"
 
             loaded.noise_reduction = False
+            loaded.gate_enabled = False
             dsp_raw = compute_mic_dsp_params(loaded)
             self.assertEqual(dsp_raw["hp_freq"], 25.0)
             self.assertEqual(dsp_raw["rnnoise_dry_mix"], 1.0)
             self.assertEqual(dsp_raw["speex_bypass"], 1.0)
+            self.assertEqual(dsp_raw["obs_gate_bypass"], 1.0)
             self.assertEqual(dsp_raw["gate_bypass"], 1.0)
+            loaded.gate_enabled = True
 
             loaded.muted = True
             self.assertEqual(compute_mic_dsp_params(loaded)["output_mult"], 0.0)
@@ -2390,6 +2393,7 @@ class GameSirExtraButtonsTests(unittest.TestCase):
             self.assertIn(MIC_SOURCE_NAME, conf_nr)
             self.assertIn("mic_rnnoise", conf_nr)
             self.assertIn("mic_speex", conf_nr)
+            self.assertIn("mic_obs_gate", conf_nr)
             self.assertIn("mic_bass", conf_nr)
             self.assertIn("mic_treble", conf_nr)
             self.assertIn("antidrift_mic_monitor_out", conf_nr)
@@ -2550,10 +2554,25 @@ class GameSirExtraButtonsTests(unittest.TestCase):
                 self.assertEqual(mic_ui._config.nr_mode, "rnnoise")
                 self.assertEqual(mic_ui._obs_nr_stack.currentIndex(), 0)
 
+                # Test dedicated Puerta Antirruidos (OBS Hysteresis Noise Gate) knobs & toggle
+                mic_ui._knob_gate_open.setValue(-24)
+                mic_ui._knob_gate_close.setValue(-10)  # must clamp <= open - 2 (-26)
+                self.assertEqual(mic_ui._config.gate_open_db, -24)
+                self.assertEqual(mic_ui._config.gate_close_db, -26)
+                mic_ui._knob_gate_attack.setValue(15)
+                mic_ui._knob_gate_hold.setValue(250)
+                mic_ui._knob_gate_release.setValue(120)
+                self.assertEqual(mic_ui._config.gate_attack_ms, 15)
+                self.assertEqual(mic_ui._config.gate_hold_ms, 250)
+                self.assertEqual(mic_ui._config.gate_release_ms, 120)
+
+                mic_ui._gate_btn.setChecked(False)
+                self.assertFalse(mic_ui._config.gate_enabled)
+                self.assertFalse(mic_ui._knob_gate_open.isEnabled())
+
                 # Toggle noise reduction & mute
                 mic_ui._nr_btn.setChecked(False)
                 self.assertFalse(mic_ui._config.noise_reduction)
-                self.assertFalse(mic_ui._knob_gate.isEnabled())
                 self.assertFalse(mic_ui._obs_nr_stack.isEnabled())
                 mic_ui._mute_btn.setChecked(True)
                 self.assertTrue(mic_ui._config.muted)

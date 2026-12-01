@@ -67,23 +67,20 @@ def _run(cmd: list[str], timeout: float = 4.0) -> tuple[int, str, str]:
         return 1, "", str(exc)
 
 
+_AUTO_BUILD_PLUGINS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "obs_speex_ladspa.so": ("obs_speex_ladspa.c", ("-ldl", "-lm")),
+    "obs_gate_ladspa.so": ("obs_gate_ladspa.c", ("-lm",)),
+}
+
+
 def _find_ladspa_plugin(filename: str) -> str | None:
-    if filename == "obs_speex_ladspa.so":
-        target_so = _NATIVE_LADSPA_DIR / "obs_speex_ladspa.so"
-        src_c = _NATIVE_LADSPA_DIR / "obs_speex_ladspa.c"
+    if filename in _AUTO_BUILD_PLUGINS:
+        target_so = _NATIVE_LADSPA_DIR / filename
+        src_name, libs = _AUTO_BUILD_PLUGINS[filename]
+        src_c = _NATIVE_LADSPA_DIR / src_name
         if not target_so.exists() and src_c.exists() and shutil.which("gcc"):
             _run(
-                [
-                    "gcc",
-                    "-O3",
-                    "-shared",
-                    "-fPIC",
-                    str(src_c),
-                    "-ldl",
-                    "-lm",
-                    "-o",
-                    str(target_so),
-                ],
+                ["gcc", "-O3", "-shared", "-fPIC", str(src_c), *libs, "-o", str(target_so)],
                 timeout=10.0,
             )
     for base in _LADSPA_DIRS:
@@ -249,13 +246,37 @@ def unmute_physical_source(source_name: str) -> None:
         _run(["pactl", "set-source-mute", source_name, "0"])
 
 
+def get_source_volume_pct(source_name: str) -> int:
+    """Read current PipeWire/PulseAudio volume % for the selected physical mic."""
+    if not source_name:
+        return 100
+    rc, out, _ = _run(["pactl", "get-source-volume", source_name])
+    if rc == 0 and "%" in out:
+        for tok in out.split():
+            if tok.endswith("%"):
+                try:
+                    return max(0, min(150, int(tok.rstrip("%"))))
+                except ValueError:
+                    pass
+    return 100
+
+
+def set_source_volume_pct(source_name: str, pct: int) -> None:
+    """Adjust hardware input volume % cleanly (helps reduce analog headset boost echo)."""
+    if not source_name:
+        return
+    clamped = max(0, min(150, int(pct)))
+    _run(["pactl", "set-source-volume", source_name, f"{clamped}%"])
+
+
 def generate_pipewire_mic_conf(cfg: MicConsoleConfig, target_source: str = "") -> str:
-    """Generate PipeWire filter-chain config with OBS RNNoise, OBS Speex, EQ & Monitor."""
+    """Generate PipeWire filter-chain config with OBS RNNoise, Speex, OBS Gate, EQ & Monitor."""
     dsp = compute_mic_dsp_params(cfg)
 
     rnnoise_so = _find_ladspa_plugin("librnnoise_ladspa.so")
     speex_so = _find_ladspa_plugin("obs_speex_ladspa.so")
-    gate_so = _find_ladspa_plugin("gate_1410.so")
+    obs_gate_so = _find_ladspa_plugin("obs_gate_ladspa.so")
+    gate_so = None if obs_gate_so else _find_ladspa_plugin("gate_1410.so")
     comp_so = _find_ladspa_plugin("sc4m_1916.so")
     echo_so = _find_ladspa_plugin("plate_1423.so")
     limit_so = _find_ladspa_plugin("fast_lookahead_limiter_1913.so")
@@ -285,11 +306,22 @@ def generate_pipewire_mic_conf(cfg: MicConsoleConfig, target_source: str = "") -
         )
         chain_ports.append(("mic_speex:Input", "mic_speex:Output"))
 
-    if gate_so:
+    if obs_gate_so:
+        nodes.append(
+            f'                    {{ type = ladspa name = mic_obs_gate plugin = "{obs_gate_so}" label = "obs_noise_gate" control = {{ '
+            f'"Open Threshold (dB)" = {dsp["obs_gate_open_db"]:.1f} '
+            f'"Close Threshold (dB)" = {dsp["obs_gate_close_db"]:.1f} '
+            f'"Attack (ms)" = {dsp["obs_gate_attack_ms"]:.1f} '
+            f'"Hold (ms)" = {dsp["obs_gate_hold_ms"]:.1f} '
+            f'"Release (ms)" = {dsp["obs_gate_release_ms"]:.1f} '
+            f'"Bypass" = {dsp["obs_gate_bypass"]:.1f} }} }}'
+        )
+        chain_ports.append(("mic_obs_gate:Input", "mic_obs_gate:Output"))
+    elif gate_so:
         nodes.append(
             f'                    {{ type = ladspa name = mic_gate plugin = "{gate_so}" label = "gate" control = {{ '
             f'"Threshold (dB)" = {dsp["gate_thresh_db"]:.1f} "Attack (ms)" = 5.0 "Hold (ms)" = 180.0 '
-            f'"Decay (ms)" = 160.0 "Range (dB)" = -60.0 '
+            f'"Decay (ms)" = 160.0 "Range (dB)" = -90.0 '
             f'"Output select (-1 = key listen, 0 = gate, 1 = bypass)" = {dsp["gate_bypass"]:.1f} }} }}'
         )
         chain_ports.append(("mic_gate:Input", "mic_gate:Output"))
@@ -475,7 +507,7 @@ def _find_capture_target_object() -> str:
 
 
 def _node_has_obs_nr_graph(cap_node: dict | None) -> bool:
-    """Check whether live capture node already hosts OBS RNNoise & Speex DSP controls."""
+    """Check whether live capture node already hosts OBS RNNoise, Speex & Noise Gate DSP."""
     if not isinstance(cap_node, dict):
         return False
     props_list = ((cap_node.get("info") or {}).get("params") or {}).get("Props") or []
@@ -487,9 +519,12 @@ def _node_has_obs_nr_graph(cap_node: dict | None) -> bool:
                     joined.add(p)
     need_rn = _find_ladspa_plugin("librnnoise_ladspa.so") is not None
     need_sp = _find_ladspa_plugin("obs_speex_ladspa.so") is not None
+    need_gt = _find_ladspa_plugin("obs_gate_ladspa.so") is not None
     if need_rn and "mic_rnnoise:Dry Mix" not in joined:
         return False
     if need_sp and "mic_speex:Suppression Level (dB)" not in joined:
+        return False
+    if need_gt and "mic_obs_gate:Open Threshold (dB)" not in joined:
         return False
     return True
 
@@ -523,7 +558,16 @@ def apply_mic_live_params(cfg: MicConsoleConfig) -> bool:
             f'"mic_speex:Suppression Level (dB)" {dsp["speex_suppress_db"]:.1f}',
             f'"mic_speex:Bypass" {dsp["speex_bypass"]:.1f}',
         ])
-    if _find_ladspa_plugin("gate_1410.so"):
+    if _find_ladspa_plugin("obs_gate_ladspa.so"):
+        tokens.extend([
+            f'"mic_obs_gate:Open Threshold (dB)" {dsp["obs_gate_open_db"]:.1f}',
+            f'"mic_obs_gate:Close Threshold (dB)" {dsp["obs_gate_close_db"]:.1f}',
+            f'"mic_obs_gate:Attack (ms)" {dsp["obs_gate_attack_ms"]:.1f}',
+            f'"mic_obs_gate:Hold (ms)" {dsp["obs_gate_hold_ms"]:.1f}',
+            f'"mic_obs_gate:Release (ms)" {dsp["obs_gate_release_ms"]:.1f}',
+            f'"mic_obs_gate:Bypass" {dsp["obs_gate_bypass"]:.1f}',
+        ])
+    elif _find_ladspa_plugin("gate_1410.so"):
         tokens.extend([
             f'"mic_gate:Threshold (dB)" {dsp["gate_thresh_db"]:.1f}',
             f'"mic_gate:Output select (-1 = key listen, 0 = gate, 1 = bypass)" {dsp["gate_bypass"]:.1f}',

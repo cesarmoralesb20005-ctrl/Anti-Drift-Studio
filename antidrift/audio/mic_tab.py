@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSlider,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -33,7 +34,9 @@ from ..widgets.fit_scroll import FitWidthScrollArea
 from .mic_backend import (
     MIC_SOURCE_NAME,
     MicBackendStatus,
+    get_source_volume_pct,
     list_physical_sources,
+    set_source_volume_pct,
     start_or_update_mic,
 )
 from .mic_config import (
@@ -586,6 +589,32 @@ class MicConsoleTabWidget(QWidget):
         nr_row.addStretch(1)
         top_lay.addLayout(nr_row)
 
+        hw_row = QHBoxLayout()
+        hw_row.setSpacing(8)
+        hw_lbl = QLabel("Sensibilidad Física Mic:")
+        hw_lbl.setStyleSheet("font-weight:700;")
+        hw_row.addWidget(hw_lbl)
+
+        self._hw_vol_slider = QSlider(Qt.Orientation.Horizontal)
+        self._hw_vol_slider.setRange(10, 120)
+        self._hw_vol_slider.setValue(100)
+        self._hw_vol_slider.setMaximumWidth(210)
+        self._hw_vol_slider.setToolTip(
+            "Volumen físico ALSA/PipeWire del micrófono elegido. "
+            "Si tu headset tiene eco fuerte, bájalo a ~30-45%."
+        )
+        self._hw_vol_slider.valueChanged.connect(self._on_hw_vol_changed)
+        hw_row.addWidget(self._hw_vol_slider)
+
+        self._hw_vol_lbl = QLabel("100%")
+        self._hw_vol_lbl.setStyleSheet("font-family:'JetBrains Mono'; font-weight:700; min-width:42px;")
+        hw_row.addWidget(self._hw_vol_lbl)
+
+        self._analog_echo_warn = QLabel("")
+        self._analog_echo_warn.setStyleSheet("color:#FBBF24; font-size:11px;")
+        hw_row.addWidget(self._analog_echo_warn, 1)
+        top_lay.addLayout(hw_row)
+
         self._backend_note = QLabel(
             "Activa la consola para procesar Bass, Mid, Treble, Echo y Aislamiento de Voz en vivo "
             "hacia Discord, OBS y juegos (dispositivo virtual: 'Anti-Drift V8S Mic')."
@@ -655,14 +684,11 @@ class MicConsoleTabWidget(QWidget):
         self._knob_monitor = RotaryKnobWidget(
             "MONITOR", 0, 100, 0, scale=1.0, unit="%", accent="#EC4899", diameter=72
         )
-        self._knob_gate = RotaryKnobWidget(
-            "AISLAR / GATE", -70, -15, -45, scale=1.0, unit="dB", accent="#14B8A6", diameter=72
-        )
         self._knob_comp = RotaryKnobWidget(
             "COMP", 0, 100, 20, scale=1.0, unit="%", accent="#8B5CF6", diameter=72
         )
 
-        # Symmetrical 8th slot holds the active OBS Noise Suppressor knob (RNNoise VAD vs Speex dB)
+        # Symmetrical slot holds the active OBS Noise Suppressor knob (RNNoise VAD vs Speex dB)
         self._knob_rnnoise_vad = RotaryKnobWidget(
             "RNNOISE VAD", 0, 95, 45, scale=1.0, unit="%", accent="#10B981", diameter=72
         )
@@ -680,14 +706,30 @@ class MicConsoleTabWidget(QWidget):
             self._knob_bass,
             self._knob_record,
             self._knob_monitor,
-            self._knob_gate,
             self._knob_comp,
         ]
         for idx, knob in enumerate(strip_knobs):
             strip_grid.addWidget(knob, idx // 4, idx % 4)
-        strip_grid.addWidget(self._obs_nr_stack, 1, 3)
+        strip_grid.addWidget(self._obs_nr_stack, 1, 2)
         knobs_row.addWidget(strip_frame, 1)
         mix_lay.addLayout(knobs_row)
+
+        # Dedicated Puerta Antirruidos (OBS Hysteresis Noise Gate) knobs
+        self._knob_gate_open = RotaryKnobWidget(
+            "ABRIR", -80, 0, -30, scale=1.0, unit="dB", accent="#14B8A6", diameter=70
+        )
+        self._knob_gate_close = RotaryKnobWidget(
+            "CERRAR", -85, -2, -38, scale=1.0, unit="dB", accent="#06B6D4", diameter=70
+        )
+        self._knob_gate_attack = RotaryKnobWidget(
+            "ATAQUE", 1, 250, 20, scale=1.0, unit="ms", accent="#10B981", diameter=70
+        )
+        self._knob_gate_hold = RotaryKnobWidget(
+            "RETENER", 0, 1000, 200, scale=1.0, unit="ms", accent="#3B82F6", diameter=70
+        )
+        self._knob_gate_release = RotaryKnobWidget(
+            "LIBERAR", 5, 1000, 160, scale=1.0, unit="ms", accent="#6366F1", diameter=70
+        )
 
         # Wire all knob signals
         self._all_knobs = [
@@ -698,10 +740,14 @@ class MicConsoleTabWidget(QWidget):
             self._knob_bass,
             self._knob_record,
             self._knob_monitor,
-            self._knob_gate,
             self._knob_comp,
             self._knob_rnnoise_vad,
             self._knob_speex,
+            self._knob_gate_open,
+            self._knob_gate_close,
+            self._knob_gate_attack,
+            self._knob_gate_hold,
+            self._knob_gate_release,
         ]
         for knob in self._all_knobs:
             knob.valueChanged.connect(self._on_any_knob_changed)
@@ -737,6 +783,48 @@ class MicConsoleTabWidget(QWidget):
         sfx_note.setWordWrap(True)
         mix_lay.addWidget(sfx_note)
         lay.addWidget(mixer_card)
+
+        # ── Card 3: Dedicated Puerta Antirruidos (OBS Noise Gate) ──
+        gate_card = QFrame()
+        gate_card.setObjectName("Card")
+        gate_lay = QVBoxLayout(gate_card)
+        gate_lay.setSpacing(10)
+
+        gate_hdr = QHBoxLayout()
+        gate_hdr.setSpacing(8)
+        gate_title = QLabel("Puerta Antirruidos (Noise Gate estilo OBS)")
+        gate_title.setObjectName("SectionTitle")
+        gate_hdr.addWidget(gate_title)
+
+        gate_sub = QLabel("Cierra a silencio total (-∞ dB) cuando no estás hablando")
+        gate_sub.setObjectName("MutedNote")
+        gate_hdr.addWidget(gate_sub)
+        gate_hdr.addStretch(1)
+
+        self._gate_btn = QPushButton("Puerta: ACTIVA")
+        self._gate_btn.setObjectName("MiniPill")
+        self._gate_btn.setCheckable(True)
+        self._gate_btn.toggled.connect(self._on_gate_toggled)
+        gate_hdr.addWidget(self._gate_btn)
+        gate_lay.addLayout(gate_hdr)
+
+        gate_strip = QFrame()
+        gate_strip.setStyleSheet(
+            "background:#0F172A; border:1px solid #1E293B; border-radius:12px; padding:8px;"
+        )
+        gate_grid = QHBoxLayout(gate_strip)
+        gate_grid.setSpacing(10)
+        for g_knob in (
+            self._knob_gate_open,
+            self._knob_gate_close,
+            self._knob_gate_attack,
+            self._knob_gate_hold,
+            self._knob_gate_release,
+        ):
+            gate_grid.addWidget(g_knob)
+        gate_grid.addStretch(1)
+        gate_lay.addWidget(gate_strip)
+        lay.addWidget(gate_card)
         lay.addStretch(1)
 
         scroll.setWidget(inner)
@@ -757,15 +845,28 @@ class MicConsoleTabWidget(QWidget):
             self._knob_bass.set_scaled_silent(c.bass_db)
             self._knob_record.set_value_silent(c.record_pct)
             self._knob_monitor.set_value_silent(c.monitor_pct)
-            self._knob_gate.set_value_silent(c.gate_threshold_db)
             self._knob_comp.set_value_silent(c.comp_pct)
             self._knob_rnnoise_vad.set_value_silent(c.rnnoise_vad_pct)
             self._knob_speex.set_value_silent(c.speex_level_db)
-            self._knob_gate.setEnabled(c.noise_reduction)
             self._obs_nr_stack.setEnabled(c.noise_reduction)
             self._obs_nr_stack.setCurrentIndex(1 if c.nr_mode == "speex" else 0)
             self._nr_rnnoise_btn.setChecked(c.nr_mode != "speex")
             self._nr_speex_btn.setChecked(c.nr_mode == "speex")
+
+            self._gate_btn.setChecked(c.gate_enabled)
+            self._knob_gate_open.set_value_silent(c.gate_open_db)
+            self._knob_gate_close.set_value_silent(c.gate_close_db)
+            self._knob_gate_attack.set_value_silent(c.gate_attack_ms)
+            self._knob_gate_hold.set_value_silent(c.gate_hold_ms)
+            self._knob_gate_release.set_value_silent(c.gate_release_ms)
+            for g_k in (
+                self._knob_gate_open,
+                self._knob_gate_close,
+                self._knob_gate_attack,
+                self._knob_gate_hold,
+                self._knob_gate_release,
+            ):
+                g_k.setEnabled(c.gate_enabled)
 
             for name, btn in self._mode_buttons.items():
                 btn.setChecked(name == c.voice_mode)
@@ -773,6 +874,7 @@ class MicConsoleTabWidget(QWidget):
             self._refresh_button_styles()
         finally:
             self._updating_ui = False
+        self._sync_hw_source_controls()
 
     def _refresh_button_styles(self) -> None:
         if self._config.enabled:
@@ -788,6 +890,25 @@ class MicConsoleTabWidget(QWidget):
         self._nr_btn.setText(
             "Aislar Voz: ACTIVO" if self._config.noise_reduction else "Aislar Voz: OFF"
         )
+        self._gate_btn.setText(
+            "Puerta: ACTIVA" if self._config.gate_enabled else "Puerta: APAGADA"
+        )
+
+    def _sync_hw_source_controls(self) -> None:
+        src = self._config.target_source or str(self._source_combo.currentData() or "")
+        vol = get_source_volume_pct(src) if (self._start_background and src) else 100
+        self._hw_vol_slider.blockSignals(True)
+        try:
+            self._hw_vol_slider.setValue(max(10, min(120, vol)))
+            self._hw_vol_lbl.setText(f"{vol}%")
+        finally:
+            self._hw_vol_slider.blockSignals(False)
+        if "alsa_input.pci-" in src:
+            self._analog_echo_warn.setText(
+                "⚠ Jack analógico: si hay eco, baja Sensibilidad Física (~35%) o sube ABRIR"
+            )
+        else:
+            self._analog_echo_warn.setText("")
 
     def refresh_sources(self) -> None:
         """Refresh physical microphone list in the combo box."""
@@ -815,6 +936,7 @@ class MicConsoleTabWidget(QWidget):
                 self._source_combo.addItem("Sin micrófonos físicos detectados", userData="")
         finally:
             self._updating_ui = False
+        self._sync_hw_source_controls()
 
     def _ensure_meter_running(self) -> None:
         if not self._start_background or not self.isVisible():
@@ -844,10 +966,14 @@ class MicConsoleTabWidget(QWidget):
         self._config.bass_db = round(self._knob_bass.scaled_value(), 1)
         self._config.record_pct = self._knob_record.value()
         self._config.monitor_pct = self._knob_monitor.value()
-        self._config.gate_threshold_db = self._knob_gate.value()
         self._config.comp_pct = self._knob_comp.value()
         self._config.rnnoise_vad_pct = self._knob_rnnoise_vad.value()
         self._config.speex_level_db = self._knob_speex.value()
+        self._config.gate_open_db = self._knob_gate_open.value()
+        self._config.gate_close_db = self._knob_gate_close.value()
+        self._config.gate_attack_ms = self._knob_gate_attack.value()
+        self._config.gate_hold_ms = self._knob_gate_hold.value()
+        self._config.gate_release_ms = self._knob_gate_release.value()
         self._config.sanitized()
         return (prev_mon == 0) != (self._config.monitor_pct == 0)
 
@@ -855,7 +981,16 @@ class MicConsoleTabWidget(QWidget):
         if self._updating_ui:
             return
         mon_toggled = self._sync_config_from_knobs()
-        if self.sender() not in (self._knob_rnnoise_vad, self._knob_speex):
+        gate_or_nr_knobs = (
+            self._knob_rnnoise_vad,
+            self._knob_speex,
+            self._knob_gate_open,
+            self._knob_gate_close,
+            self._knob_gate_attack,
+            self._knob_gate_hold,
+            self._knob_gate_release,
+        )
+        if self.sender() not in gate_or_nr_knobs:
             self._config.voice_mode = "Personalizado"
             for btn in self._mode_buttons.values():
                 btn.setChecked(False)
@@ -884,6 +1019,12 @@ class MicConsoleTabWidget(QWidget):
         self._config.nr_mode = "rnnoise"
         self._config.speex_level_db = -30
         self._config.rnnoise_vad_pct = 45
+        self._config.gate_enabled = True
+        self._config.gate_open_db = -30
+        self._config.gate_close_db = -38
+        self._config.gate_attack_ms = 20
+        self._config.gate_hold_ms = 200
+        self._config.gate_release_ms = 160
         apply_preset_to_config(self._config, "Primal Sound")
         self._apply_config_to_ui()
         save_mic_config(self._config)
@@ -904,12 +1045,36 @@ class MicConsoleTabWidget(QWidget):
         if self._updating_ui:
             return
         self._config.noise_reduction = bool(checked)
-        self._knob_gate.setEnabled(self._config.noise_reduction)
         self._obs_nr_stack.setEnabled(self._config.noise_reduction)
         self._refresh_button_styles()
         save_mic_config(self._config)
         if self._config.enabled:
             self._apply_backend_full()
+
+    def _on_gate_toggled(self, checked: bool) -> None:
+        if self._updating_ui:
+            return
+        self._config.gate_enabled = bool(checked)
+        for g_k in (
+            self._knob_gate_open,
+            self._knob_gate_close,
+            self._knob_gate_attack,
+            self._knob_gate_hold,
+            self._knob_gate_release,
+        ):
+            g_k.setEnabled(self._config.gate_enabled)
+        self._refresh_button_styles()
+        save_mic_config(self._config)
+        if self._config.enabled:
+            self._live_timer.start()
+
+    def _on_hw_vol_changed(self, value: int) -> None:
+        if self._updating_ui:
+            return
+        self._hw_vol_lbl.setText(f"{value}%")
+        src = self._config.target_source or str(self._source_combo.currentData() or "")
+        if self._start_background and src:
+            set_source_volume_pct(src, value)
 
     def _on_mute_toggled(self, checked: bool) -> None:
         if self._updating_ui:
@@ -936,6 +1101,7 @@ class MicConsoleTabWidget(QWidget):
         data = str(self._source_combo.currentData() or "")
         if data:
             self._config.target_source = data
+            self._sync_hw_source_controls()
             save_mic_config(self._config)
             if self._config.enabled:
                 self._apply_backend_full()
