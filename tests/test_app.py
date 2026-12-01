@@ -2442,6 +2442,54 @@ class GameSirExtraButtonsTests(unittest.TestCase):
                 mic_ui._knob_bass.mouseDoubleClickEvent(dbl)
                 self.assertEqual(mic_ui._knob_bass.value(), 0)
 
+                # Test circular clockwise rotary drag (up+right then down+right around the right side)
+                knob = mic_ui._knob_mic
+                knob.setValue(100)
+                cx, cy = knob._dial_center()
+                pts = [
+                    QPointF(cx, cy - 30.0),          # 12 o'clock
+                    QPointF(cx + 21.0, cy - 21.0),   # 1:30 (up-right)
+                    QPointF(cx + 30.0, cy),          # 3 o'clock
+                    QPointF(cx + 21.0, cy + 21.0),   # 4:30 (down-right clockwise!)
+                ]
+                knob.mousePressEvent(
+                    QMouseEvent(
+                        QEvent.Type.MouseButtonPress,
+                        pts[0],
+                        pts[0],
+                        Qt.MouseButton.LeftButton,
+                        Qt.MouseButton.LeftButton,
+                        Qt.KeyboardModifier.NoModifier,
+                    )
+                )
+                vals: list[int] = []
+                for pt in pts[1:]:
+                    knob.mouseMoveEvent(
+                        QMouseEvent(
+                            QEvent.Type.MouseMove,
+                            pt,
+                            pt,
+                            Qt.MouseButton.NoButton,
+                            Qt.MouseButton.LeftButton,
+                            Qt.KeyboardModifier.NoModifier,
+                        )
+                    )
+                    vals.append(knob.value())
+                knob.mouseReleaseEvent(
+                    QMouseEvent(
+                        QEvent.Type.MouseButtonRelease,
+                        pts[-1],
+                        pts[-1],
+                        Qt.MouseButton.LeftButton,
+                        Qt.MouseButton.NoButton,
+                        Qt.KeyboardModifier.NoModifier,
+                    )
+                )
+                # Every step clockwise (including down-right on the right side) must increase!
+                self.assertGreater(vals[0], 100)
+                self.assertGreater(vals[1], vals[0])
+                self.assertGreater(vals[2], vals[1])
+
                 # Toggle noise reduction & mute
                 mic_ui._nr_btn.setChecked(False)
                 self.assertFalse(mic_ui._config.noise_reduction)

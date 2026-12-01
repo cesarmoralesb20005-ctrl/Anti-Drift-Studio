@@ -75,14 +75,18 @@ class RotaryKnobWidget(QWidget):
         self._accent = QColor(accent)
         self._diameter = int(diameter)
         self._dragging = False
-        self._drag_start_y = 0.0
-        self._drag_start_x = 0.0
-        self._drag_start_val = self._val
+        self._last_pos = QPointF(0.0, 0.0)
+        self._drag_float_val = float(self._val)
 
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self.setToolTip(f"{title}: arrastra arriba/abajo para ajustar · doble clic para restablecer")
-        self.setMinimumSize(max(92, diameter + 22), diameter + 44)
+        self.setToolTip(
+            f"{title}: gira en círculo (o rueda del ratón) para ajustar · doble clic para restablecer"
+        )
+        self.setFixedSize(max(94, diameter + 24), diameter + 46)
+
+    def _dial_center(self) -> tuple[float, float]:
+        return float(self.width()) * 0.5, 19.0 + self._diameter * 0.5
 
     def value(self) -> int:
         return self._val
@@ -122,9 +126,8 @@ class RotaryKnobWidget(QWidget):
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self._dragging = True
-            self._drag_start_y = event.position().y()
-            self._drag_start_x = event.position().x()
-            self._drag_start_val = self._val
+            self._last_pos = event.position()
+            self._drag_float_val = float(self._val)
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
@@ -132,16 +135,48 @@ class RotaryKnobWidget(QWidget):
 
     def mouseMoveEvent(self, event) -> None:
         if self._dragging:
-            dy = self._drag_start_y - event.position().y()
-            dx = (event.position().x() - self._drag_start_x) * 0.45
-            delta_px = dy + dx
+            pos = event.position()
+            cx, cy = self._dial_center()
+            vx1 = self._last_pos.x() - cx
+            vy1 = self._last_pos.y() - cy
+            vx2 = pos.x() - cx
+            vy2 = pos.y() - cy
+            r1 = math.hypot(vx1, vy1)
+            r2 = math.hypot(vx2, vy2)
             span = max(1, self._max - self._min)
-            # ~145 px vertical drag covers full sweep
-            new_val = round(self._drag_start_val + (delta_px / 145.0) * span)
-            self.setValue(new_val)
+
+            if r1 >= 8.0 and r2 >= 8.0:
+                # True circular 2D tracking around dial center (screen +x right, +y down):
+                # clockwise motion yields positive angle delta matching the 270-deg arc.
+                d_theta = math.atan2(vx1 * vy2 - vy1 * vx2, vx1 * vx2 + vy1 * vy2)
+                delta_val = (d_theta / math.radians(270.0)) * span
+            else:
+                # Near dead center: smooth linear fallback (up/right = +, down/left = -)
+                dy = self._last_pos.y() - pos.y()
+                dx = pos.x() - self._last_pos.x()
+                delta_val = ((dy + dx) / 140.0) * span
+
+            self._drag_float_val = max(
+                float(self._min), min(float(self._max), self._drag_float_val + delta_val)
+            )
+            self._last_pos = pos
+            self.setValue(round(self._drag_float_val))
             event.accept()
             return
         super().mouseMoveEvent(event)
+
+    def wheelEvent(self, event) -> None:
+        delta = event.angleDelta().y() or event.angleDelta().x()
+        if delta == 0:
+            super().wheelEvent(event)
+            return
+        step = (
+            1
+            if (event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            else max(1, (self._max - self._min) // 30)
+        )
+        self.setValue(self._val + (step if delta > 0 else -step))
+        event.accept()
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._dragging:
@@ -175,8 +210,7 @@ class RotaryKnobWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
         w = float(self.width())
-        cx = w * 0.5
-        cy = 18.0 + self._diameter * 0.5
+        cx, cy = self._dial_center()
         outer_r = self._diameter * 0.5
         cap_r = outer_r * 0.73
 
@@ -542,7 +576,7 @@ class MicConsoleTabWidget(QWidget):
         mix_hdr.addWidget(mix_title)
         mix_hdr.addStretch()
 
-        hint = QLabel("Arrastra verticalmente cada perilla · Doble clic = restablecer")
+        hint = QLabel("Gira cada perilla en círculo (o usa rueda del ratón) · Doble clic = restablecer")
         hint.setObjectName("MutedNote")
         mix_hdr.addWidget(hint)
         mix_lay.addLayout(mix_hdr)
