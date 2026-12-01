@@ -2161,7 +2161,37 @@ class GameSirExtraButtonsTests(unittest.TestCase):
                 ]
                 self.assertNotIn("GameSir", tab_titles)
                 self.assertFalse(hasattr(win, "_gamesir_tab"))
+
+                # Top tabs anchored above workspace & controller shown ONLY on Arreglar Drift
+                win.show()
                 app.processEvents()
+                self.assertTrue(win._left_drawer.isVisibleTo(win))
+                self.assertLess(win._main_tabs.mapTo(win, win._main_tabs.rect().topLeft()).y(), win._pages_stack.mapTo(win, win._pages_stack.rect().topLeft()).y())
+
+                for tab_idx in range(1, win._main_tabs.count()):
+                    win._main_tabs.setCurrentIndex(tab_idx)
+                    app.processEvents()
+                    self.assertFalse(win._left_drawer.isVisibleTo(win))
+
+                win._main_tabs.setCurrentIndex(0)
+                app.processEvents()
+                self.assertTrue(win._left_drawer.isVisibleTo(win))
+
+                # Also test animated transition setup explicitly
+                old_qpa = os.environ.pop("QT_QPA_PLATFORM", None)
+                try:
+                    win._apply_controller_panel_visibility(False, animate=True)
+                    self.assertIsNotNone(win._panel_anim_group)
+                    win._panel_anim_group.setCurrentTime(300)
+                    app.processEvents()
+                    win._apply_controller_panel_visibility(True, animate=True)
+                    self.assertIsNotNone(win._panel_anim_group)
+                    win._panel_anim_group.setCurrentTime(300)
+                    app.processEvents()
+                finally:
+                    if old_qpa is not None:
+                        os.environ["QT_QPA_PLATFORM"] = old_qpa
+
                 win.close()
             finally:
                 if old_xdg is None:

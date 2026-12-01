@@ -6,7 +6,21 @@ from dataclasses import dataclass
 import os
 import time
 
-from PySide6.QtCore import QByteArray, QPointF, QRectF, QThread, QTimer, QUrl, Qt, Signal
+from PySide6.QtCore import (
+    Property,
+    QByteArray,
+    QEasingCurve,
+    QParallelAnimationGroup,
+    QPointF,
+    QPropertyAnimation,
+    QRectF,
+    QSize,
+    QThread,
+    QTimer,
+    QUrl,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -14,6 +28,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFrame,
+    QGraphicsOpacityEffect,
     QGridLayout,
     QHBoxLayout,
     QInputDialog,
@@ -33,6 +48,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QStatusBar,
     QSystemTrayIcon,
+    QTabBar,
     QTabWidget,
     QToolButton,
     QVBoxLayout,
@@ -611,6 +627,57 @@ class _StickSimpleControls:
     cy_spin: QSpinBox
 
 
+class _TopNavTabBar(QTabBar):
+    """Top-anchored navigation bar paired with a QStackedWidget (preserves QTabWidget API)."""
+
+    def __init__(self, stack: QStackedWidget, parent=None) -> None:
+        super().__init__(parent)
+        self._stack = stack
+        self.setExpanding(False)
+        self.setDrawBase(False)
+        self.setUsesScrollButtons(True)
+        self.currentChanged.connect(self._stack.setCurrentIndex)
+
+    def addTab(self, widget: QWidget, label: str) -> int:  # type: ignore[override]
+        self._stack.addWidget(widget)
+        return super().addTab(label)
+
+    def indexOf(self, widget: QWidget) -> int:
+        return self._stack.indexOf(widget)
+
+
+class _SlidingDrawer(QWidget):
+    """Clipped horizontal drawer that smoothly slides and fades a fixed-width panel."""
+
+    def __init__(self, inner: QWidget, expanded_width: int = 505, parent=None) -> None:
+        super().__init__(parent)
+        self._inner = inner
+        self._expanded_width = int(expanded_width)
+        self._drawer_width = int(expanded_width)
+        self._inner.setParent(self)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+        self.setFixedWidth(self._expanded_width)
+
+    def getDrawerWidth(self) -> int:
+        return self._drawer_width
+
+    def setDrawerWidth(self, w: int) -> None:
+        clamped = max(0, min(self._expanded_width, int(w)))
+        if clamped != self._drawer_width:
+            self._drawer_width = clamped
+            self.setFixedWidth(clamped)
+
+    drawerWidth = Property(int, getDrawerWidth, setDrawerWidth)
+
+    def sizeHint(self) -> QSize:  # type: ignore[override]
+        return QSize(self._drawer_width, self._inner.sizeHint().height())
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        w = self._expanded_width
+        self._inner.setGeometry(self.width() - w, 0, w, self.height())
+
+
 class MainWindow(QMainWindow):
     """Streamlined universal anti-drift, profile, and macro desktop studio."""
 
@@ -769,17 +836,47 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
         outer = QVBoxLayout(root)
         outer.setContentsMargins(14, 10, 14, 8)
-        outer.setSpacing(10)
+        outer.setSpacing(8)
 
         outer.addWidget(self._build_header())
 
-        splitter = QSplitter(Qt.Horizontal)
-        splitter.setObjectName("PageCanvas")
-        splitter.setChildrenCollapsible(False)
-        splitter.addWidget(self._build_left_panel())
-        splitter.addWidget(self._build_right_panel())
-        splitter.setSizes([510, 650])
-        outer.addWidget(splitter, 1)
+        # Anchored top navigation menu across the full window width
+        self._pages_stack = QStackedWidget()
+        self._pages_stack.setObjectName("PageCanvas")
+        self._main_tabs = _TopNavTabBar(self._pages_stack)
+        self._populate_main_tabs()
+
+        nav_wrap = QFrame()
+        nav_wrap.setObjectName("PageCanvas")
+        nav_lay = QHBoxLayout(nav_wrap)
+        nav_lay.setContentsMargins(0, 0, 0, 2)
+        nav_lay.setSpacing(0)
+        nav_lay.addWidget(self._main_tabs, 1)
+        outer.addWidget(nav_wrap)
+
+        # Main workspace below top menus: animated Controller panel (only in Arreglar Drift) + stacked pages
+        workspace = QWidget()
+        workspace.setObjectName("PageCanvas")
+        ws_lay = QHBoxLayout(workspace)
+        ws_lay.setContentsMargins(0, 0, 0, 0)
+        ws_lay.setSpacing(10)
+
+        self._left_panel = self._build_left_panel()
+        self._left_drawer = _SlidingDrawer(self._left_panel, expanded_width=505)
+        self._left_panel_opacity = QGraphicsOpacityEffect(self._left_drawer)
+        self._left_panel_opacity.setOpacity(1.0)
+        self._left_panel_opacity.setEnabled(False)
+        self._left_drawer.setGraphicsEffect(self._left_panel_opacity)
+        self._panel_anim_group: QParallelAnimationGroup | None = None
+        self._panel_target_visible = True
+
+        ws_lay.addWidget(self._left_drawer)
+        ws_lay.addWidget(self._pages_stack, 1)
+        outer.addWidget(workspace, 1)
+
+        self._apply_controller_panel_visibility(
+            self._main_tabs.currentIndex() == 0, animate=False
+        )
 
         self.setStatusBar(QStatusBar())
         self.statusBar().showMessage("Listo · Conecta cualquier mando USB o Bluetooth.")
@@ -927,14 +1024,9 @@ class MainWindow(QMainWindow):
         lay.addWidget(ctrl_card, 1)
         return panel
 
-    def _build_right_panel(self) -> QWidget:
-        wrapper = QWidget()
-        wrapper.setObjectName("PageCanvas")
-        w_lay = QVBoxLayout(wrapper)
-        w_lay.setContentsMargins(6, 0, 0, 0)
-        w_lay.setSpacing(8)
-
-        # Profile Switcher Bar above tabs
+    def _populate_main_tabs(self) -> None:
+        """Build Profile Bar, populate top-anchored menu tabs, and hook controller animation."""
+        # Profile Switcher Bar placed inside Arreglar Drift tab
         prof_bar = QFrame()
         prof_bar.setObjectName("Card")
         pb_lay = QHBoxLayout(prof_bar)
@@ -969,7 +1061,7 @@ class MainWindow(QMainWindow):
         pb_lay.addWidget(self._auto_prof_chk)
         self._prof_bar = prof_bar
 
-        tabs = QTabWidget()
+        tabs = self._main_tabs
         tabs.addTab(self._build_drift_tab(), "Arreglar Drift")
         self._macros_tab = MacrosTabWidget()
         self._macros_tab.macros_saved.connect(self._on_macros_saved)
@@ -991,6 +1083,7 @@ class MainWindow(QMainWindow):
         tabs.addTab(self._build_settings_tab(), "Ajustes")
 
         def _on_tab_changed(idx: int) -> None:
+            self._apply_controller_panel_visibility(idx == 0, animate=self.isVisible())
             if idx == eq_idx and self._start_reader:
                 self._eq_tab.refresh_audio_devices()
                 self._eq_tab.refresh_app_streams()
@@ -999,12 +1092,74 @@ class MainWindow(QMainWindow):
                 self._mangohud_tab.refresh_open_windows()
 
         tabs.currentChanged.connect(_on_tab_changed)
-        self._main_tabs = tabs
         self._clips_tab_idx = clips_idx
         self._eq_tab_idx = eq_idx
         self._mh_tab_idx = mh_idx
-        w_lay.addWidget(tabs, 1)
-        return wrapper
+
+    def _apply_controller_panel_visibility(self, show: bool, *, animate: bool = True) -> None:
+        """Show the live controller panel ONLY on Arreglar Drift, with smooth slide + fade."""
+        self._panel_target_visible = bool(show)
+        if self._panel_anim_group is not None:
+            self._panel_anim_group.stop()
+            self._panel_anim_group.deleteLater()
+            self._panel_anim_group = None
+
+        full_w = self._left_drawer._expanded_width
+        target_w = full_w if show else 0
+        if not animate or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            self._left_panel_opacity.setEnabled(False)
+            self._left_panel_opacity.setOpacity(1.0 if show else 0.0)
+            self._left_drawer.setDrawerWidth(target_w)
+            self._left_drawer.setVisible(show)
+            return
+
+        cur_w = self._left_drawer.getDrawerWidth() if self._left_drawer.isVisible() else 0
+        if show and not self._left_drawer.isVisible():
+            self._left_drawer.setDrawerWidth(0)
+            self._left_panel_opacity.setOpacity(0.0)
+            self._left_drawer.setVisible(True)
+            cur_w = 0
+            cur_op = 0.0
+        else:
+            cur_op = (
+                self._left_panel_opacity.opacity()
+                if self._left_panel_opacity.isEnabled()
+                else (1.0 if self._left_drawer.isVisible() else 0.0)
+            )
+
+        self._left_panel_opacity.setEnabled(True)
+        group = QParallelAnimationGroup(self)
+
+        w_anim = QPropertyAnimation(self._left_drawer, b"drawerWidth", group)
+        w_anim.setDuration(260)
+        w_anim.setStartValue(cur_w)
+        w_anim.setEndValue(target_w)
+        w_anim.setEasingCurve(QEasingCurve.OutCubic if show else QEasingCurve.InOutCubic)
+
+        op_anim = QPropertyAnimation(self._left_panel_opacity, b"opacity", group)
+        op_anim.setDuration(240)
+        op_anim.setStartValue(cur_op)
+        op_anim.setEndValue(1.0 if show else 0.0)
+        op_anim.setEasingCurve(QEasingCurve.OutCubic if show else QEasingCurve.InCubic)
+
+        group.addAnimation(w_anim)
+        group.addAnimation(op_anim)
+
+        def _on_finished() -> None:
+            if self._panel_anim_group is not group:
+                return
+            if not self._panel_target_visible:
+                self._left_drawer.setVisible(False)
+                self._left_panel_opacity.setEnabled(False)
+            else:
+                self._left_drawer.setDrawerWidth(full_w)
+                self._left_panel_opacity.setOpacity(1.0)
+                self._left_panel_opacity.setEnabled(False)
+            self._panel_anim_group = None
+
+        group.finished.connect(_on_finished)
+        self._panel_anim_group = group
+        group.start()
 
     def _build_drift_tab(self) -> QWidget:
         tab = QWidget()
