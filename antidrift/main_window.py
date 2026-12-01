@@ -868,6 +868,14 @@ class MainWindow(QMainWindow):
         self._sim_btn.toggled.connect(self._on_toggle_simulator)
         top_row.addWidget(self._sim_btn)
 
+        self._reconnect_btn = QPushButton("Reconectar")
+        self._reconnect_btn.setObjectName("MiniPill")
+        self._reconnect_btn.setToolTip(
+            "Reinicia el servicio y re-detecta el mando si dejó de responder tras una intermitencia"
+        )
+        self._reconnect_btn.clicked.connect(self._on_reconnect_controller)
+        top_row.addWidget(self._reconnect_btn)
+
         self._pad_switch_btn = QPushButton("Cambiar mando ▾")
         self._pad_switch_btn.setObjectName("AccentBtn")
         self._pad_switch_btn.setVisible(False)
@@ -1747,6 +1755,9 @@ class MainWindow(QMainWindow):
         btn_rescan = QPushButton("Buscar")
         btn_rescan.clicked.connect(self._refresh_device_selector)
         pick_row.addWidget(btn_rescan)
+        btn_reconn = QPushButton("Reconectar")
+        btn_reconn.clicked.connect(self._on_reconnect_controller)
+        pick_row.addWidget(btn_reconn)
         d_lay.addLayout(pick_row)
 
         vname_row = QHBoxLayout()
@@ -2269,6 +2280,24 @@ class MainWindow(QMainWindow):
             self._sync_previews()
 
         self._refresh_device_selector()
+
+    def _on_reconnect_controller(self) -> None:
+        self._hw_pill.setText("Reconectando mando...")
+        QApplication.processEvents()
+        st = get_service_status()
+        action = "restart" if st.active else "start"
+        ok, msg = run_service_action(action)
+        if self._reader is not None:
+            if self._reader.isRunning():
+                self._reader.set_focused_device(self._focused_device_path)
+            else:
+                self._reader.start()
+        self._refresh_device_selector()
+        self._refresh_service_status()
+        if ok:
+            self.statusBar().showMessage("Mando y servicio reconectados.", 3500)
+        else:
+            self.statusBar().showMessage(f"Reconexión: {msg}", 4500)
 
     def _on_device_selected(self, _idx: int) -> None:
         path = self._device_combo.currentData() or "auto"
