@@ -29,11 +29,13 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSlider,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from ..widgets.fit_scroll import FitWidthScrollArea
+from .mic_tab import MicConsoleTabWidget
 from .eq_backend import (
     AudioAppStream,
     AudioSinkInfo,
@@ -506,6 +508,8 @@ class EqTabWidget(QWidget):
 
     def shutdown(self) -> None:
         """Flush pending equalizer timers and stop audio event watcher cleanly."""
+        if hasattr(self, "_mic_tab") and self._mic_tab is not None:
+            self._mic_tab.shutdown()
         self._orbit_timer.stop()
         if self._beat_thread is not None:
             self._beat_thread.stop()
@@ -558,6 +562,28 @@ class EqTabWidget(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 6, 0, 0)
         outer.setSpacing(8)
+
+        # Sub-navigation inside Sonido y EQ: Output Audio/EQ vs V8S Microphone Console
+        sub_bar = QHBoxLayout()
+        sub_bar.setSpacing(6)
+        self._subtab_audio_btn = QPushButton("Audio y EQ (Sistema)")
+        self._subtab_audio_btn.setObjectName("MiniPill")
+        self._subtab_audio_btn.setCheckable(True)
+        self._subtab_audio_btn.setChecked(True)
+        self._subtab_audio_btn.clicked.connect(lambda: self._switch_audio_subtab(0))
+
+        self._subtab_mic_btn = QPushButton("Micrófono (Consola V8S)")
+        self._subtab_mic_btn.setObjectName("MiniPill")
+        self._subtab_mic_btn.setCheckable(True)
+        self._subtab_mic_btn.clicked.connect(lambda: self._switch_audio_subtab(1))
+
+        sub_bar.addWidget(self._subtab_audio_btn)
+        sub_bar.addWidget(self._subtab_mic_btn)
+        sub_bar.addStretch(1)
+        outer.addLayout(sub_bar)
+
+        self._sub_stack = QStackedWidget()
+        outer.addWidget(self._sub_stack, 1)
 
         scroll = FitWidthScrollArea()
         inner = QWidget()
@@ -947,7 +973,17 @@ class EqTabWidget(QWidget):
 
         lay.addStretch(1)
         scroll.setWidget(inner)
-        outer.addWidget(scroll, 1)
+        self._sub_stack.addWidget(scroll)
+        self._mic_tab = MicConsoleTabWidget(start_background=self._start_background, parent=self)
+        self._sub_stack.addWidget(self._mic_tab)
+
+    def _switch_audio_subtab(self, index: int) -> None:
+        idx = 1 if index == 1 else 0
+        self._sub_stack.setCurrentIndex(idx)
+        self._subtab_audio_btn.setChecked(idx == 0)
+        self._subtab_mic_btn.setChecked(idx == 1)
+        if idx == 1 and self._start_background:
+            self._mic_tab.refresh_sources()
 
     def _rebuild_preset_combo(self) -> None:
         self._preset_combo.blockSignals(True)

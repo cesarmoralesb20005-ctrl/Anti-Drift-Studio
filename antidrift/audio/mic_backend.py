@@ -1,0 +1,645 @@
+"""PipeWire virtual microphone DSP, WebRTC noise suppression, and monitoring backend."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from .mic_config import MicConsoleConfig, compute_mic_dsp_params
+
+MIC_SOURCE_NAME = "antidrift_mic_source"
+MIC_SOURCE_DESC = "Anti-Drift V8S Mic"
+MIC_AEC_SOURCE_NAME = "antidrift_mic_aec_src"
+MIC_AEC_CAP_NAME = "antidrift_mic_raw_cap"
+MIC_CAP_NAME = "antidrift_mic_cap"
+MIC_MON_CAP_NAME = "antidrift_mic_monitor_in"
+MIC_MON_OUT_NAME = "antidrift_mic_monitor_out"
+
+MIC_DIR = Path.home() / ".config" / "antidrift-studio"
+MIC_CONF_PATH = MIC_DIR / "mic-filter-chain.conf"
+MIC_PID_PATH = MIC_DIR / "mic-pipewire.pid"
+MIC_SERVICE_NAME = "antidrift-mic.service"
+MIC_SERVICE_PATH = Path.home() / ".config" / "systemd" / "user" / MIC_SERVICE_NAME
+
+_LADSPA_DIRS = (
+    "/usr/lib/ladspa",
+    "/usr/lib64/ladspa",
+    "/usr/lib/x86_64-linux-gnu/ladspa",
+)
+_AEC_DIRS = (
+    "/usr/lib/x86_64-linux-gnu/spa-0.2/aec",
+    "/usr/lib/spa-0.2/aec",
+    "/usr/lib64/spa-0.2/aec",
+)
+
+
+@dataclass
+class AudioSourceInfo:
+    """One physical or virtual audio input microphone source."""
+
+    name: str
+    description: str
+    volume_pct: int = 100
+    muted: bool = False
+    is_default: bool = False
+    is_console_source: bool = False
+
+
+@dataclass
+class MicBackendStatus:
+    """Live runtime state of the virtual V8S microphone console."""
+
+    active: bool
+    backend: str  # pipewire | unavailable
+    source_name: str
+    target_source: str
+    message: str
+
+
+def _run(cmd: list[str], timeout: float = 4.0) -> tuple[int, str, str]:
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return res.returncode, res.stdout.strip(), res.stderr.strip()
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+        return 1, "", str(exc)
+
+
+def _find_ladspa_plugin(filename: str) -> str | None:
+    for base in _LADSPA_DIRS:
+        cand = Path(base) / filename
+        if cand.exists():
+            return str(cand)
+    return None
+
+
+def _has_webrtc_aec() -> bool:
+    return any((Path(base) / "libspa-aec-webrtc.so").exists() for base in _AEC_DIRS)
+
+
+def _is_pipewire_session() -> bool:
+    rc, out, _ = _run(["pactl", "info"])
+    return rc == 0 and "PipeWire" in out
+
+
+def get_default_source_name() -> str:
+    """Return current default PulseAudio/PipeWire source name."""
+    rc, out, _ = _run(["pactl", "get-default-source"])
+    if rc == 0 and out:
+        return out.strip()
+    rc, out, _ = _run(["pactl", "info"])
+    if rc == 0:
+        for line in out.splitlines():
+            if line.startswith("Default Source:"):
+                return line.split(":", 1)[1].strip()
+    return ""
+
+
+def _parse_volume_pct(raw_vol: dict) -> int:
+    if not isinstance(raw_vol, dict) or not raw_vol:
+        return 100
+    vals: list[int] = []
+    for ch in raw_vol.values():
+        if isinstance(ch, dict) and isinstance(ch.get("value_percent"), str):
+            num = ch["value_percent"].strip().rstrip("%")
+            try:
+                vals.append(int(num))
+            except ValueError:
+                pass
+    return round(sum(vals) / len(vals)) if vals else 100
+
+
+def list_physical_sources() -> list[AudioSourceInfo]:
+    """Enumerate real hardware microphone inputs (excluding monitors & internal nodes)."""
+    default_source = get_default_source_name()
+    rc, out, _ = _run(["pactl", "-f", "json", "list", "sources"])
+    if rc != 0 or not out:
+        return []
+    try:
+        raw_sources = json.loads(out)
+    except json.JSONDecodeError:
+        return []
+
+    sources: list[AudioSourceInfo] = []
+    for item in raw_sources:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name", ""))
+        if not name or name.endswith(".monitor") or name.startswith("antidrift_mic_"):
+            continue
+        desc = str(item.get("description") or name)
+        sources.append(
+            AudioSourceInfo(
+                name=name,
+                description=desc,
+                volume_pct=_parse_volume_pct(item.get("volume", {})),
+                muted=bool(item.get("mute", False)),
+                is_default=(name == default_source),
+                is_console_source=(name == MIC_SOURCE_NAME),
+            )
+        )
+    return sources
+
+
+def resolve_target_source(cfg: MicConsoleConfig) -> str:
+    """Pick hardware mic target: configured source, then previous default, then V8S/first mic."""
+    phys = list_physical_sources()
+    if not phys:
+        return ""
+    names = {s.name for s in phys}
+    if cfg.target_source and cfg.target_source in names:
+        return cfg.target_source
+    if cfg.previous_default_source and cfg.previous_default_source in names:
+        return cfg.previous_default_source
+    for s in phys:
+        if "v8s" in s.name.lower() or "v8s" in s.description.lower():
+            return s.name
+    for s in phys:
+        if s.is_default:
+            return s.name
+    return phys[0].name
+
+
+def move_all_source_outputs_to(source_name: str) -> None:
+    """Route all active recording apps (Discord, OBS, browser) to source_name."""
+    if not source_name:
+        return
+    rc, out, _ = _run(["pactl", "list", "short", "source-outputs"])
+    if rc != 0:
+        return
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if parts and parts[0].strip().isdigit():
+            _run(["pactl", "move-source-output", parts[0].strip(), source_name])
+
+
+def console_source_exists() -> bool:
+    """Check whether antidrift_mic_source is currently live in PipeWire."""
+    rc, out, _ = _run(["pactl", "list", "short", "sources"])
+    if rc != 0:
+        return False
+    return any(MIC_SOURCE_NAME in line for line in out.splitlines())
+
+
+def unmute_physical_source(source_name: str) -> None:
+    """Ensure underlying physical mic is not hardware-muted at ALSA/PipeWire level."""
+    if source_name:
+        _run(["pactl", "set-source-mute", source_name, "0"])
+
+
+def generate_pipewire_mic_conf(cfg: MicConsoleConfig, target_source: str = "") -> str:
+    """Generate PipeWire filter-chain (+ WebRTC NR + monitor) config for V8S mic console."""
+    dsp = compute_mic_dsp_params(cfg)
+
+    gate_so = _find_ladspa_plugin("gate_1410.so")
+    comp_so = _find_ladspa_plugin("sc4m_1916.so")
+    echo_so = _find_ladspa_plugin("plate_1423.so")
+    limit_so = _find_ladspa_plugin("fast_lookahead_limiter_1913.so")
+    use_aec = bool(cfg.noise_reduction and _has_webrtc_aec())
+
+    # ── Build linear voice DSP graph nodes ──
+    nodes: list[str] = [
+        '                    { type = builtin name = mic_in label = copy }',
+        f'                    {{ type = builtin name = mic_hp label = bq_highpass control = {{ "Freq" = {dsp["hp_freq"]:.1f} "Q" = 0.707 }} }}',
+    ]
+    chain_ports: list[tuple[str, str]] = [
+        ("mic_in:In", "mic_in:Out"),
+        ("mic_hp:In", "mic_hp:Out"),
+    ]
+
+    if gate_so:
+        nodes.append(
+            f'                    {{ type = ladspa name = mic_gate plugin = "{gate_so}" label = "gate" control = {{ '
+            f'"Threshold (dB)" = {dsp["gate_thresh_db"]:.1f} "Attack (ms)" = 5.0 "Hold (ms)" = 180.0 '
+            f'"Decay (ms)" = 160.0 "Range (dB)" = -60.0 '
+            f'"Output select (-1 = key listen, 0 = gate, 1 = bypass)" = {dsp["gate_bypass"]:.1f} }} }}'
+        )
+        chain_ports.append(("mic_gate:Input", "mic_gate:Output"))
+
+    nodes.extend([
+        f'                    {{ type = builtin name = mic_bass label = bq_lowshelf control = {{ "Freq" = 140.0 "Q" = 0.707 "Gain" = {dsp["bass_db"]:.2f} }} }}',
+        f'                    {{ type = builtin name = mic_mid label = bq_peaking control = {{ "Freq" = 1800.0 "Q" = 1.0 "Gain" = {dsp["mid_db"]:.2f} }} }}',
+        f'                    {{ type = builtin name = mic_treble label = bq_highshelf control = {{ "Freq" = 4500.0 "Q" = 0.707 "Gain" = {dsp["treble_db"]:.2f} }} }}',
+    ])
+    chain_ports.extend([
+        ("mic_bass:In", "mic_bass:Out"),
+        ("mic_mid:In", "mic_mid:Out"),
+        ("mic_treble:In", "mic_treble:Out"),
+    ])
+
+    if comp_so:
+        nodes.append(
+            f'                    {{ type = ladspa name = mic_comp plugin = "{comp_so}" label = "sc4m" control = {{ '
+            f'"Threshold level (dB)" = {dsp["comp_thresh_db"]:.1f} "Ratio (1:n)" = {dsp["comp_ratio"]:.2f} '
+            f'"Makeup gain (dB)" = {dsp["comp_makeup_db"]:.2f} }} }}'
+        )
+        chain_ports.append(("mic_comp:Input", "mic_comp:Output"))
+
+    if echo_so:
+        nodes.append(
+            f'                    {{ type = ladspa name = mic_echo plugin = "{echo_so}" label = "plate" control = {{ '
+            f'"Reverb time" = {dsp["echo_time"]:.2f} "Damping" = {dsp["echo_damp"]:.2f} '
+            f'"Dry/wet mix" = {dsp["echo_wet"]:.3f} }} }}'
+        )
+        chain_ports.append(("mic_echo:Input", "mic_echo:Left output"))
+
+    nodes.append(
+        f'                    {{ type = builtin name = mic_gain label = linear control = {{ "Mult" = {dsp["output_mult"]:.4f} }} }}'
+    )
+    chain_ports.append(("mic_gain:In", "mic_gain:Out"))
+
+    links: list[str] = []
+    for idx in range(len(chain_ports) - 1):
+        out_port = chain_ports[idx][1]
+        in_port = chain_ports[idx + 1][0]
+        links.append(f'                    {{ output = "{out_port}" input = "{in_port}" }}')
+
+    last_out = chain_ports[-1][1]
+    if limit_so:
+        nodes.append(
+            f'                    {{ type = ladspa name = mic_limit plugin = "{limit_so}" label = "fastLookaheadLimiter" '
+            f'control = {{ "Limit (dB)" = -0.5 "Release time (s)" = 0.1 }} }}'
+        )
+        links.append(f'                    {{ output = "{last_out}" input = "mic_limit:Input 1" }}')
+        links.append(f'                    {{ output = "{last_out}" input = "mic_limit:Input 2" }}')
+        graph_outputs = '[ "mic_limit:Output 1" "mic_limit:Output 2" ]'
+    else:
+        nodes.append('                    { type = builtin name = mic_split_r label = copy }')
+        links.append(f'                    {{ output = "{last_out}" input = "mic_split_r:In" }}')
+        graph_outputs = f'[ "{last_out}" "mic_split_r:Out" ]'
+
+    # ── Capture source target: WebRTC echo-cancel -> physical mic OR direct physical mic ──
+    modules: list[str] = [
+        "    { name = libpipewire-module-rt\n        args = { nice.level = -11 }\n        flags = [ ifexists nofail ]\n    }",
+        "    { name = libpipewire-module-protocol-native }",
+        "    { name = libpipewire-module-client-node }",
+        "    { name = libpipewire-module-adapter }",
+    ]
+
+    if use_aec:
+        aec_target_line = f'                target.object = "{target_source}"\n' if target_source else ""
+        modules.append(
+            "    { name = libpipewire-module-echo-cancel\n"
+            "        args = {\n"
+            "            library.name = aec/libspa-aec-webrtc\n"
+            "            aec.args = {\n"
+            "                webrtc.gain_control = false\n"
+            "                webrtc.noise_suppression = true\n"
+            "                webrtc.voice_detection = true\n"
+            "                webrtc.extended_filter = true\n"
+            "            }\n"
+            "            capture.props = {\n"
+            f'                node.name = "{MIC_AEC_CAP_NAME}"\n'
+            "                node.passive = true\n"
+            f"{aec_target_line}"
+            "            }\n"
+            "            source.props = {\n"
+            f'                node.name = "{MIC_AEC_SOURCE_NAME}"\n'
+            '                node.description = "Anti-Drift AEC Raw"\n'
+            "                node.passive = true\n"
+            "                node.virtual = true\n"
+            "            }\n"
+            "            sink.props = {\n"
+            '                node.name = "antidrift_mic_aec_sink"\n'
+            "                node.passive = true\n"
+            "                node.virtual = true\n"
+            "            }\n"
+            "        }\n"
+            "    }"
+        )
+        chain_target = MIC_AEC_SOURCE_NAME
+    else:
+        chain_target = target_source
+
+    target_line = f'                target.object  = "{chain_target}"\n' if chain_target else ""
+    nodes_block = "\n".join(nodes)
+    links_block = "\n".join(links)
+
+    modules.append(
+        "    { name = libpipewire-module-filter-chain\n"
+        "        args = {\n"
+        f'            node.description = "{MIC_SOURCE_DESC}"\n'
+        f'            media.name       = "{MIC_SOURCE_DESC}"\n'
+        "            filter.graph = {\n"
+        "                nodes = [\n"
+        f"{nodes_block}\n"
+        "                ]\n"
+        "                links = [\n"
+        f"{links_block}\n"
+        "                ]\n"
+        '                inputs  = [ "mic_in:In" ]\n'
+        f"                outputs = {graph_outputs}\n"
+        "            }\n"
+        "            capture.props = {\n"
+        f'                node.name      = "{MIC_CAP_NAME}"\n'
+        "                node.passive   = true\n"
+        "                audio.rate     = 48000\n"
+        "                audio.channels = 1\n"
+        "                audio.position = [ MONO ]\n"
+        f"{target_line}"
+        "            }\n"
+        "            playback.props = {\n"
+        f'                node.name        = "{MIC_SOURCE_NAME}"\n'
+        f'                node.description = "{MIC_SOURCE_DESC}"\n'
+        '                media.class      = "Audio/Source"\n'
+        "                audio.rate       = 48000\n"
+        "                audio.channels   = 2\n"
+        "                audio.position   = [ FL FR ]\n"
+        "            }\n"
+        "        }\n"
+        "    }"
+    )
+
+    if cfg.monitor_pct > 0:
+        mon_mult = dsp["monitor_mult"]
+        modules.append(
+            "    { name = libpipewire-module-filter-chain\n"
+            "        args = {\n"
+            '            node.description = "Anti-Drift V8S Monitor"\n'
+            '            media.name       = "Anti-Drift V8S Monitor"\n'
+            "            filter.graph = {\n"
+            "                nodes = [\n"
+            f'                    {{ type = builtin name = mon_gain_l label = linear control = {{ "Mult" = {mon_mult:.4f} }} }}\n'
+            f'                    {{ type = builtin name = mon_gain_r label = linear control = {{ "Mult" = {mon_mult:.4f} }} }}\n'
+            "                ]\n"
+            '                inputs  = [ "mon_gain_l:In" "mon_gain_r:In" ]\n'
+            '                outputs = [ "mon_gain_l:Out" "mon_gain_r:Out" ]\n'
+            "            }\n"
+            "            capture.props = {\n"
+            f'                node.name      = "{MIC_MON_CAP_NAME}"\n'
+            "                node.passive   = true\n"
+            "                audio.rate     = 48000\n"
+            "                audio.channels = 2\n"
+            "                audio.position = [ FL FR ]\n"
+            f'                target.object  = "{MIC_SOURCE_NAME}"\n'
+            "            }\n"
+            "            playback.props = {\n"
+            f'                node.name      = "{MIC_MON_OUT_NAME}"\n'
+            '                media.name     = "Anti-Drift V8S Monitor"\n'
+            "                node.passive   = true\n"
+            "                audio.rate     = 48000\n"
+            "                audio.channels = 2\n"
+            "                audio.position = [ FL FR ]\n"
+            "            }\n"
+            "        }\n"
+            "    }"
+        )
+
+    modules_block = "\n".join(modules)
+    return (
+        "# Auto-generated by Anti-Drift Studio V8S Mic Console\n"
+        "context.properties = {\n"
+        "    log.level = 0\n"
+        "}\n"
+        "context.spa-libs = {\n"
+        "    audio.convert.* = audioconvert/libspa-audioconvert\n"
+        "    support.*       = support/libspa-support\n"
+        "}\n"
+        "context.modules = [\n"
+        f"{modules_block}\n"
+        "]\n"
+    )
+
+
+def _dump_pw_nodes() -> list[dict]:
+    rc, out, _ = _run(["pw-dump", "Node"], timeout=2.5)
+    if rc != 0 or not out:
+        return []
+    try:
+        nodes = json.loads(out)
+        return nodes if isinstance(nodes, list) else []
+    except json.JSONDecodeError:
+        return []
+
+
+def _find_node_by_name(node_name: str) -> dict | None:
+    for node in _dump_pw_nodes():
+        if not isinstance(node, dict):
+            continue
+        props = node.get("info", {}).get("props", {})
+        if props.get("node.name") == node_name and isinstance(node.get("id"), int):
+            return node
+    return None
+
+
+def _find_capture_target_object() -> str:
+    """Return physical target object currently wired to mic capture (or via AEC node)."""
+    aec_node = _find_node_by_name(MIC_AEC_CAP_NAME)
+    if aec_node is not None:
+        return str(aec_node.get("info", {}).get("props", {}).get("target.object") or "")
+    cap_node = _find_node_by_name(MIC_CAP_NAME)
+    if cap_node is None:
+        return ""
+    return str(cap_node.get("info", {}).get("props", {}).get("target.object") or "")
+
+
+def apply_mic_live_params(cfg: MicConsoleConfig) -> bool:
+    """Push knob/toggle parameter updates live via pw-cli without dropping Discord audio."""
+    if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+        return False
+
+    # PipeWire filter-chain attaches DSP graph Props to the capture.props node.
+    mic_node = _find_node_by_name(MIC_CAP_NAME) or _find_node_by_name(MIC_SOURCE_NAME)
+    if mic_node is None:
+        return False
+    nid = mic_node["id"]
+    dsp = compute_mic_dsp_params(cfg)
+
+    tokens = [
+        f'"mic_hp:Freq" {dsp["hp_freq"]:.1f}',
+        f'"mic_bass:Gain" {dsp["bass_db"]:.2f}',
+        f'"mic_mid:Gain" {dsp["mid_db"]:.2f}',
+        f'"mic_treble:Gain" {dsp["treble_db"]:.2f}',
+        f'"mic_gain:Mult" {dsp["output_mult"]:.4f}',
+    ]
+    if _find_ladspa_plugin("gate_1410.so"):
+        tokens.extend([
+            f'"mic_gate:Threshold (dB)" {dsp["gate_thresh_db"]:.1f}',
+            f'"mic_gate:Output select (-1 = key listen, 0 = gate, 1 = bypass)" {dsp["gate_bypass"]:.1f}',
+        ])
+    if _find_ladspa_plugin("sc4m_1916.so"):
+        tokens.extend([
+            f'"mic_comp:Threshold level (dB)" {dsp["comp_thresh_db"]:.1f}',
+            f'"mic_comp:Ratio (1:n)" {dsp["comp_ratio"]:.2f}',
+            f'"mic_comp:Makeup gain (dB)" {dsp["comp_makeup_db"]:.2f}',
+        ])
+    if _find_ladspa_plugin("plate_1423.so"):
+        tokens.extend([
+            f'"mic_echo:Reverb time" {dsp["echo_time"]:.2f}',
+            f'"mic_echo:Dry/wet mix" {dsp["echo_wet"]:.3f}',
+        ])
+
+    pod = "{ params = [ " + " ".join(tokens) + " ] }"
+    rc, _, _ = _run(["pw-cli", "s", str(nid), "Props", pod], timeout=1.5)
+
+    mon_node = _find_node_by_name(MIC_MON_CAP_NAME)
+    if mon_node is not None:
+        mon_pod = (
+            "{ params = [ "
+            f'"mon_gain_l:Mult" {dsp["monitor_mult"]:.4f} '
+            f'"mon_gain_r:Mult" {dsp["monitor_mult"]:.4f} '
+            "] }"
+        )
+        _run(["pw-cli", "s", str(mon_node["id"]), "Props", mon_pod], timeout=1.0)
+
+    return rc == 0
+
+
+def _ensure_mic_systemd_unit(pipewire_bin: str) -> bool:
+    if not shutil.which("systemctl"):
+        return False
+    unit_text = (
+        "[Unit]\n"
+        "Description=Anti-Drift Studio V8S Microphone Console (PipeWire)\n"
+        "After=pipewire.service\n"
+        "PartOf=pipewire.service\n\n"
+        "[Service]\n"
+        f"ExecStart={pipewire_bin} -c {MIC_CONF_PATH}\n"
+        "Restart=on-failure\n"
+        "RestartSec=2\n\n"
+        "[Install]\n"
+        "WantedBy=default.target\n"
+    )
+    MIC_SERVICE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if not MIC_SERVICE_PATH.exists() or MIC_SERVICE_PATH.read_text(encoding="utf-8") != unit_text:
+        MIC_SERVICE_PATH.write_text(unit_text, encoding="utf-8")
+        _run(["systemctl", "--user", "daemon-reload"])
+    return True
+
+
+def _stop_fallback_pid() -> None:
+    if not MIC_PID_PATH.exists():
+        return
+    try:
+        pid = int(MIC_PID_PATH.read_text(encoding="utf-8").strip())
+        os.kill(pid, signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+    try:
+        MIC_PID_PATH.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def start_or_update_mic(cfg: MicConsoleConfig, *, force_restart: bool = False) -> MicBackendStatus:
+    """Start, live-update, or stop the virtual V8S microphone console cleanly."""
+    if not shutil.which("pactl"):
+        return MicBackendStatus(
+            active=False,
+            backend="unavailable",
+            source_name="",
+            target_source="",
+            message="Falta pactl/pipewire en el sistema.",
+        )
+
+    if not cfg.enabled:
+        target = resolve_target_source(cfg)
+        if target:
+            _run(["pactl", "set-default-source", target])
+            move_all_source_outputs_to(target)
+        if MIC_SERVICE_PATH.exists():
+            _run(["systemctl", "--user", "disable", "--now", MIC_SERVICE_NAME], timeout=6.0)
+        _stop_fallback_pid()
+        return MicBackendStatus(
+            active=False,
+            backend="pipewire" if _is_pipewire_session() else "unavailable",
+            source_name="",
+            target_source=target,
+            message="Consola de micrófono apagada · Micrófono directo al sistema.",
+        )
+
+    pipewire_bin = shutil.which("pipewire")
+    if not pipewire_bin or not _is_pipewire_session():
+        return MicBackendStatus(
+            active=False,
+            backend="unavailable",
+            source_name="",
+            target_source="",
+            message="Se requiere PipeWire activo para la Consola de Micrófono V8S.",
+        )
+
+    cur_default = get_default_source_name()
+    if cur_default and cur_default != MIC_SOURCE_NAME and not cur_default.startswith("antidrift_mic_"):
+        cfg.previous_default_source = cur_default
+
+    target_source = resolve_target_source(cfg)
+    if not target_source:
+        return MicBackendStatus(
+            active=False,
+            backend="pipewire",
+            source_name="",
+            target_source="",
+            message="No se detectó ningún micrófono físico.",
+        )
+
+    # Make sure hardware input isn't muted at ALSA level (common cause of silent Discord)
+    unmute_physical_source(target_source)
+
+    MIC_DIR.mkdir(parents=True, exist_ok=True)
+    MIC_CONF_PATH.write_text(generate_pipewire_mic_conf(cfg, target_source), encoding="utf-8")
+
+    already_up = console_source_exists()
+    cur_target = _find_capture_target_object() if already_up else ""
+    aec_live = _find_node_by_name(MIC_AEC_CAP_NAME) is not None
+    want_aec = bool(cfg.noise_reduction and _has_webrtc_aec())
+    mon_live = _find_node_by_name(MIC_MON_OUT_NAME) is not None
+    want_mon = cfg.monitor_pct > 0
+
+    needs_restart = (
+        force_restart
+        or not already_up
+        or (target_source and cur_target != target_source)
+        or (aec_live != want_aec)
+        or (mon_live != want_mon)
+    )
+
+    if not needs_restart:
+        apply_mic_live_params(cfg)
+    else:
+        _stop_fallback_pid()
+        systemd_ok = False
+        if _ensure_mic_systemd_unit(pipewire_bin):
+            rc, _, _ = _run(["systemctl", "--user", "enable", "--now", MIC_SERVICE_NAME], timeout=6.0)
+            if rc == 0 and already_up:
+                rc, _, _ = _run(["systemctl", "--user", "restart", MIC_SERVICE_NAME], timeout=6.0)
+            systemd_ok = rc == 0
+        if not systemd_ok and not console_source_exists():
+            proc = subprocess.Popen(
+                [pipewire_bin, "-c", str(MIC_CONF_PATH)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            MIC_PID_PATH.write_text(str(proc.pid), encoding="utf-8")
+        for _ in range(25):
+            if console_source_exists():
+                break
+            time.sleep(0.08)
+
+    if not console_source_exists():
+        return MicBackendStatus(
+            active=False,
+            backend="pipewire",
+            source_name="",
+            target_source=target_source,
+            message="No se pudo iniciar la Consola Virtual de Micrófono.",
+        )
+
+    _run(["pactl", "set-default-source", MIC_SOURCE_NAME])
+    move_all_source_outputs_to(MIC_SOURCE_NAME)
+    apply_mic_live_params(cfg)
+
+    nr_tag = " · Aislamiento WebRTC + Gate ON" if cfg.noise_reduction else " · Directo"
+    mute_tag = " [SILENCIADO]" if cfg.muted else ""
+    return MicBackendStatus(
+        active=True,
+        backend="pipewire",
+        source_name=MIC_SOURCE_NAME,
+        target_source=target_source,
+        message=f"Consola V8S Activa{nr_tag}{mute_tag} <- {target_source}",
+    )

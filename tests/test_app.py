@@ -2309,6 +2309,150 @@ class GameSirExtraButtonsTests(unittest.TestCase):
                 else:
                     os.environ["XDG_CONFIG_HOME"] = old_xdg
 
+    def test_mic_console_config_dsp_and_ui_knobs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "mic_console.json"
+            from antidrift.audio.mic_backend import (
+                AudioSourceInfo,
+                MIC_SOURCE_NAME,
+                MicBackendStatus,
+                generate_pipewire_mic_conf,
+            )
+            from antidrift.audio.mic_config import (
+                MIC_PRESETS,
+                MicConsoleConfig,
+                apply_preset_to_config,
+                compute_mic_dsp_params,
+                load_mic_config,
+                save_mic_config,
+            )
+
+            cfg = MicConsoleConfig(
+                enabled=True,
+                target_source="alsa_input.usb-MV-SILICON_V8S_20190808-00.analog-stereo",
+                mic_gain_pct=250,   # clamps to 200
+                treble_db=15.0,     # clamps to 12.0
+                bass_db=-18.0,      # clamps to -12.0
+                echo_pct=40,
+                record_pct=120,
+                monitor_pct=35,
+                gate_threshold_db=-42,
+                noise_reduction=True,
+            ).sanitized()
+            self.assertEqual(cfg.mic_gain_pct, 200)
+            self.assertEqual(cfg.treble_db, 12.0)
+            self.assertEqual(cfg.bass_db, -12.0)
+
+            save_mic_config(cfg, cfg_path)
+            loaded = load_mic_config(cfg_path)
+            self.assertEqual(loaded.mic_gain_pct, 200)
+            self.assertEqual(loaded.treble_db, 12.0)
+            self.assertEqual(loaded.monitor_pct, 35)
+
+            dsp_nr = compute_mic_dsp_params(loaded)
+            self.assertEqual(dsp_nr["hp_freq"], 115.0)
+            self.assertEqual(dsp_nr["gate_bypass"], 0.0)
+            self.assertGreater(dsp_nr["output_mult"], 1.5)
+            self.assertGreater(dsp_nr["echo_wet"], 0.0)
+            self.assertGreater(dsp_nr["monitor_mult"], 0.0)
+
+            loaded.noise_reduction = False
+            dsp_raw = compute_mic_dsp_params(loaded)
+            self.assertEqual(dsp_raw["hp_freq"], 25.0)
+            self.assertEqual(dsp_raw["gate_bypass"], 1.0)
+
+            loaded.muted = True
+            self.assertEqual(compute_mic_dsp_params(loaded)["output_mult"], 0.0)
+            loaded.muted = False
+            loaded.noise_reduction = True
+
+            # Test V8S modes
+            for mode in ("Primal Sound", "Pro", "Pop", "Karaoke", "EMC"):
+                self.assertIn(mode, MIC_PRESETS)
+                apply_preset_to_config(loaded, mode)
+                self.assertEqual(loaded.voice_mode, mode)
+
+            conf_nr = generate_pipewire_mic_conf(
+                loaded, target_source="alsa_input.usb-MV-SILICON_V8S_20190808-00.analog-stereo"
+            )
+            self.assertIn(MIC_SOURCE_NAME, conf_nr)
+            self.assertIn("mic_bass", conf_nr)
+            self.assertIn("mic_treble", conf_nr)
+            self.assertIn("antidrift_mic_monitor_out", conf_nr)
+
+            loaded.noise_reduction = False
+            loaded.monitor_pct = 0
+            conf_direct = generate_pipewire_mic_conf(loaded, target_source="usb-mic")
+            self.assertNotIn("libpipewire-module-echo-cancel", conf_direct)
+            self.assertNotIn("antidrift_mic_monitor_out", conf_direct)
+
+            # GUI widget + EqTabWidget sub-tab integration + RotaryKnobWidget test
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+            from unittest.mock import patch
+            from PySide6.QtCore import QEvent, QPointF, Qt
+            from PySide6.QtGui import QMouseEvent
+            from PySide6.QtWidgets import QApplication
+            from antidrift.audio.eq_tab import EqTabWidget
+
+            app = QApplication.instance() or QApplication([])
+            fake_sources = [
+                AudioSourceInfo(
+                    name="alsa_input.usb-MV-SILICON_V8S_20190808-00.analog-stereo",
+                    description="V8S Sound Card",
+                    is_default=True,
+                )
+            ]
+            with (
+                patch("antidrift.audio.mic_tab.load_mic_config", return_value=MicConsoleConfig()),
+                patch("antidrift.audio.mic_tab.save_mic_config"),
+                patch("antidrift.audio.mic_tab.list_physical_sources", return_value=fake_sources),
+                patch(
+                    "antidrift.audio.mic_tab.start_or_update_mic",
+                    return_value=MicBackendStatus(True, "pipewire", MIC_SOURCE_NAME, "usb", "OK"),
+                ),
+                patch("antidrift.audio.eq_tab.load_eq_config") as mock_eq_load,
+                patch("antidrift.audio.eq_tab.save_eq_config"),
+            ):
+                from antidrift.audio.eq_config import EqualizerConfig
+
+                mock_eq_load.return_value = EqualizerConfig()
+                eq_tab = EqTabWidget(start_background=False)
+                eq_tab.resize(900, 700)
+                self.assertEqual(eq_tab._sub_stack.currentIndex(), 0)
+                eq_tab._subtab_mic_btn.click()
+                self.assertEqual(eq_tab._sub_stack.currentIndex(), 1)
+                self.assertTrue(eq_tab._subtab_mic_btn.isChecked())
+
+                mic_ui = eq_tab._mic_tab
+                mic_ui._mode_buttons["Karaoke"].click()
+                self.assertEqual(mic_ui._config.voice_mode, "Karaoke")
+                self.assertEqual(mic_ui._knob_echo.value(), 52)
+
+                # Test rotary knob adjustment & double-click reset
+                mic_ui._knob_bass.setValue(65)  # +6.5 dB
+                self.assertAlmostEqual(mic_ui._config.bass_db, 6.5, places=1)
+                dbl = QMouseEvent(
+                    QEvent.Type.MouseButtonDblClick,
+                    QPointF(20.0, 20.0),
+                    QPointF(20.0, 20.0),
+                    Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.LeftButton,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+                mic_ui._knob_bass.mouseDoubleClickEvent(dbl)
+                self.assertEqual(mic_ui._knob_bass.value(), 0)
+
+                # Toggle noise reduction & mute
+                mic_ui._nr_btn.setChecked(False)
+                self.assertFalse(mic_ui._config.noise_reduction)
+                self.assertFalse(mic_ui._knob_gate.isEnabled())
+                mic_ui._mute_btn.setChecked(True)
+                self.assertTrue(mic_ui._config.muted)
+
+                eq_tab.grab()  # exercises paintEvent on knobs & meter cleanly
+                eq_tab.shutdown()
+                app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
