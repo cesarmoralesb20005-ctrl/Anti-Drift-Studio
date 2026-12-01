@@ -263,6 +263,7 @@ class EqCurveWidget(QWidget):
 
         # Plot tonal shaping curve directly through the 10 band handles, while the
         # dashed cyan line indicates effective anti-clipping/preamp headroom.
+        # Keep the band-shaping line visible (dashed amber when bypassed) so dots stay connected.
         n_pts = 110
         freqs = [self._F_MIN * ((self._F_MAX / self._F_MIN) ** (i / (n_pts - 1))) for i in range(n_pts)]
         dbs = compute_eq_curve_db(
@@ -270,7 +271,7 @@ class EqCurveWidget(QWidget):
             0.0,
             False,
             freqs_hz=freqs,
-            bypass=self._bypass,
+            bypass=False,
         )
         # Draw band-shaping curve around 0 dB when previewing, or with preamp shift
         curve_pts = [QPointF(self._freq_to_x(f, pr), self._db_to_y(db, pr)) for f, db in zip(freqs, dbs)]
@@ -285,7 +286,11 @@ class EqCurveWidget(QWidget):
         fill_path.lineTo(curve_pts[0].x(), y0)
         fill_path.closeSubpath()
 
-        live_color = QColor("#10B981") if (self._active and not self._bypass) else QColor("#64748B")
+        live_color = (
+            QColor("#F59E0B")
+            if self._bypass
+            else (QColor("#10B981") if self._active else QColor("#64748B"))
+        )
         grad = QLinearGradient(0, pr.top(), 0, pr.bottom())
         grad.setColorAt(0.0, QColor(live_color.red(), live_color.green(), live_color.blue(), 85))
         grad.setColorAt(0.5, QColor(live_color.red(), live_color.green(), live_color.blue(), 18))
@@ -297,6 +302,15 @@ class EqCurveWidget(QWidget):
         p.setPen(QPen(live_color, 2.2, Qt.SolidLine if not self._bypass else Qt.DashLine))
         p.setBrush(Qt.NoBrush)
         p.drawPath(curve_path)
+
+        if self._bypass:
+            badge = QRectF(pr.left() + 6.0, pr.top() + 4.0, 276.0, 20.0)
+            p.setPen(QPen(QColor("#F59E0B"), 1.0))
+            p.setBrush(QColor("#451A03"))
+            p.drawRoundedRect(badge, 5.0, 5.0)
+            p.setFont(QFont("Inter", 8, QFont.Bold))
+            p.setPen(QColor("#FDE68A"))
+            p.drawText(badge, Qt.AlignCenter, "BYPASS A/B ACTIVO · Audio sin EQ/Estéreo")
 
         # Interactive control points
         pts = self._handle_points(pr)
@@ -1018,6 +1032,7 @@ class EqTabWidget(QWidget):
             self._update_enable_button_style()
             self._btn_bypass.setChecked(c.bypass)
             self._btn_bypass.setEnabled(c.enabled)
+            self._update_bypass_button_style()
             self._auto_preamp_chk.setChecked(c.auto_preamp)
             self._preamp_slider.setValue(int(round(c.preamp_db * 10.0)))
             self._bal_slider.setValue(int(round(c.balance * 100.0)))
@@ -1052,6 +1067,17 @@ class EqTabWidget(QWidget):
         self._btn_enable.setObjectName("ProtectToggleOn" if on else "ProtectToggleOff")
         self._btn_enable.style().unpolish(self._btn_enable)
         self._btn_enable.style().polish(self._btn_enable)
+
+    def _update_bypass_button_style(self) -> None:
+        bp = bool(self._config.bypass)
+        if bp:
+            self._btn_bypass.setText("⚠ Bypass A/B ACTIVO")
+            self._btn_bypass.setStyleSheet(
+                "background:#78350F; color:#FDE68A; border:1px solid #F59E0B;"
+            )
+        else:
+            self._btn_bypass.setText("Comparar (Bypass)")
+            self._btn_bypass.setStyleSheet("")
 
     def _update_preamp_label(self) -> None:
         eff = effective_preamp_db(
@@ -1261,6 +1287,7 @@ class EqTabWidget(QWidget):
         if self._syncing:
             return
         self._config.bypass = bool(checked)
+        self._update_bypass_button_style()
         self._update_preamp_label()
         self._update_curve()
         self._schedule_live_update()
