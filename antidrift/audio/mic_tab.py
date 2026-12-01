@@ -745,7 +745,11 @@ class MicConsoleTabWidget(QWidget):
             self._source_combo.clear()
             selected_idx = 0
             for idx, src in enumerate(sources):
-                tag = " (V8S)" if "v8s" in src.description.lower() else ""
+                tag = (
+                    " (V8S)"
+                    if ("v8s" in src.name.lower() and "v8s" not in src.description.lower())
+                    else ""
+                )
                 self._source_combo.addItem(f"{src.description}{tag}", userData=src.name)
                 if src.name == self._config.target_source:
                     selected_idx = idx

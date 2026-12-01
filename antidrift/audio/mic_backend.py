@@ -114,6 +114,21 @@ def _parse_volume_pct(raw_vol: dict) -> int:
     return round(sum(vals) / len(vals)) if vals else 100
 
 
+def _friendly_source_description(item: dict, fallback_name: str) -> str:
+    props = item.get("properties") if isinstance(item.get("properties"), dict) else {}
+    raw_desc = str(item.get("description") or "").strip()
+    if raw_desc in ("", "(null)", "null"):
+        raw_desc = ""
+    return (
+        raw_desc
+        or str(props.get("node.description") or "").strip()
+        or str(props.get("device.description") or "").strip()
+        or str(props.get("alsa.card_name") or "").strip()
+        or str(props.get("node.nick") or "").strip()
+        or fallback_name
+    )
+
+
 def list_physical_sources() -> list[AudioSourceInfo]:
     """Enumerate real hardware microphone inputs (excluding monitors & internal nodes)."""
     default_source = get_default_source_name()
@@ -130,9 +145,14 @@ def list_physical_sources() -> list[AudioSourceInfo]:
         if not isinstance(item, dict):
             continue
         name = str(item.get("name", ""))
-        if not name or name.endswith(".monitor") or name.startswith("antidrift_mic_"):
+        if (
+            not name
+            or name.endswith(".monitor")
+            or name.startswith("antidrift_mic_")
+            or name == MIC_SOURCE_NAME
+        ):
             continue
-        desc = str(item.get("description") or name)
+        desc = _friendly_source_description(item, name)
         sources.append(
             AudioSourceInfo(
                 name=name,
@@ -166,13 +186,39 @@ def resolve_target_source(cfg: MicConsoleConfig) -> str:
 
 
 def move_all_source_outputs_to(source_name: str) -> None:
-    """Route all active recording apps (Discord, OBS, browser) to source_name."""
+    """Route external recording apps (Discord, OBS, browser) to source_name cleanly."""
     if not source_name:
         return
+    rc, out, _ = _run(["pactl", "-f", "json", "list", "source-outputs"])
+    if rc == 0 and out:
+        try:
+            outputs = json.loads(out)
+        except json.JSONDecodeError:
+            outputs = None
+        if isinstance(outputs, list):
+            for item in outputs:
+                if not isinstance(item, dict):
+                    continue
+                idx = item.get("index")
+                props = item.get("properties") if isinstance(item.get("properties"), dict) else {}
+                node_name = str(props.get("node.name") or "")
+                media_name = str(props.get("media.name") or "")
+                # Never hijack our own capture nodes or VU meter streams
+                if (
+                    node_name.startswith("antidrift_")
+                    or node_name.startswith("echo-cancel")
+                    or "Anti-Drift" in media_name
+                ):
+                    continue
+                if isinstance(idx, int):
+                    _run(["pactl", "move-source-output", str(idx), source_name])
+            return
     rc, out, _ = _run(["pactl", "list", "short", "source-outputs"])
     if rc != 0:
         return
     for line in out.splitlines():
+        if "antidrift_" in line or "echo-cancel" in line:
+            continue
         parts = line.split("\t")
         if parts and parts[0].strip().isdigit():
             _run(["pactl", "move-source-output", parts[0].strip(), source_name])
@@ -296,6 +342,7 @@ def generate_pipewire_mic_conf(cfg: MicConsoleConfig, target_source: str = "") -
             "            capture.props = {\n"
             f'                node.name = "{MIC_AEC_CAP_NAME}"\n'
             "                node.passive = true\n"
+            "                node.dont-reconnect = true\n"
             f"{aec_target_line}"
             "            }\n"
             "            source.props = {\n"
@@ -308,6 +355,11 @@ def generate_pipewire_mic_conf(cfg: MicConsoleConfig, target_source: str = "") -
             '                node.name = "antidrift_mic_aec_sink"\n'
             "                node.passive = true\n"
             "                node.virtual = true\n"
+            "            }\n"
+            "            playback.props = {\n"
+            '                node.name = "antidrift_mic_aec_play"\n'
+            "                node.passive = true\n"
+            "                node.dont-reconnect = true\n"
             "            }\n"
             "        }\n"
             "    }"
@@ -338,6 +390,7 @@ def generate_pipewire_mic_conf(cfg: MicConsoleConfig, target_source: str = "") -
         "            capture.props = {\n"
         f'                node.name      = "{MIC_CAP_NAME}"\n'
         "                node.passive   = true\n"
+        "                node.dont-reconnect = true\n"
         "                audio.rate     = 48000\n"
         "                audio.channels = 1\n"
         "                audio.position = [ MONO ]\n"

@@ -2386,9 +2386,44 @@ class GameSirExtraButtonsTests(unittest.TestCase):
             self.assertNotIn("libpipewire-module-echo-cancel", conf_direct)
             self.assertNotIn("antidrift_mic_monitor_out", conf_direct)
 
+            # Verify "(null)" pactl descriptions fall back cleanly to device.description & skip internal capture nodes
+            from unittest.mock import patch
+            from antidrift.audio import mic_backend
+
+            mock_sources_json = (
+                '[{"name":"alsa_input.usb-MV-SILICON_V8S_20190808-00.analog-stereo",'
+                '"description":"(null)","properties":{"device.description":"Speedio"}},'
+                '{"name":"alsa_output.pci.monitor","description":"(null)","properties":{"device.description":"Monitor"}},'
+                '{"name":"antidrift_mic_source","description":"Anti-Drift V8S Mic","properties":{}}]'
+            )
+            mock_outputs_json = (
+                '[{"index":11,"properties":{"node.name":"antidrift_mic_raw_cap"}},'
+                '{"index":12,"properties":{"node.name":"antidrift_mic_cap"}},'
+                '{"index":15,"properties":{"node.name":"webrtc-discord","media.name":"RecordStream"}}]'
+            )
+            moved: list[tuple[str, str]] = []
+
+            def fake_run(cmd, timeout=4.0):
+                if cmd == ["pactl", "get-default-source"]:
+                    return 0, "antidrift_mic_source", ""
+                if cmd == ["pactl", "-f", "json", "list", "sources"]:
+                    return 0, mock_sources_json, ""
+                if cmd == ["pactl", "-f", "json", "list", "source-outputs"]:
+                    return 0, mock_outputs_json, ""
+                if len(cmd) == 4 and cmd[:2] == ["pactl", "move-source-output"]:
+                    moved.append((cmd[2], cmd[3]))
+                    return 0, "", ""
+                return 0, "", ""
+
+            with patch("antidrift.audio.mic_backend._run", side_effect=fake_run):
+                phys = mic_backend.list_physical_sources()
+                self.assertEqual(len(phys), 1)
+                self.assertEqual(phys[0].description, "Speedio")
+                mic_backend.move_all_source_outputs_to(MIC_SOURCE_NAME)
+                self.assertEqual(moved, [("15", MIC_SOURCE_NAME)])
+
             # GUI widget + EqTabWidget sub-tab integration + RotaryKnobWidget test
             os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-            from unittest.mock import patch
             from PySide6.QtCore import QEvent, QPointF, Qt
             from PySide6.QtGui import QMouseEvent
             from PySide6.QtWidgets import QApplication
