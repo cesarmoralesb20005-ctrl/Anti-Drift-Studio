@@ -2203,6 +2203,17 @@ class GameSirExtraButtonsTests(unittest.TestCase):
                     if old_qpa is not None:
                         os.environ["QT_QPA_PLATFORM"] = old_qpa
 
+                # Verify reader background throttle toggle & live preview gating
+                from antidrift.evdev_reader import ControllerReaderThread
+                from antidrift.config import AntiDriftConfig
+
+                rd = ControllerReaderThread(AntiDriftConfig())
+                self.assertFalse(rd._background_throttled)
+                rd.set_background_throttled(True)
+                self.assertTrue(rd._background_throttled)
+                rd.set_background_throttled(False)
+                self.assertFalse(rd._background_throttled)
+
                 win.close()
             finally:
                 if old_xdg is None:

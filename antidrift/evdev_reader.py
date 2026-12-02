@@ -1028,11 +1028,16 @@ class ControllerReaderThread(QThread):
         self._config = config.copy()
         self._focused_device = config.device_path or "auto"
         self._stop_requested = False
+        self._background_throttled = False
 
         self._calibrating = False
         self._cal_deadline = 0.0
         self._cal_duration = 1.5
         self._cal_samples: list[tuple[int, int, int, int]] = []
+
+    def set_background_throttled(self, throttled: bool) -> None:
+        """Throttle live GUI snapshot emissions when minimized or behind games."""
+        self._background_throttled = bool(throttled)
 
     def update_config(self, config: AntiDriftConfig) -> None:
         """Update config used for live direct-mode preview calculations."""
@@ -1255,6 +1260,8 @@ class ControllerReaderThread(QThread):
         self._raw_combo_pedal = 0
         last_discover = 0.0
         last_emit = 0.0
+        last_raw_poll = 0.0
+        pending_dirty = False
         last_battery_at = 0.0
         last_virtual_event_at = 0.0
         devices = DetectedDevices()
@@ -1366,10 +1373,12 @@ class ControllerReaderThread(QThread):
                         last_virtual_event_at = 0.0
                         last_emit = 0.0
 
+                throttled = self._background_throttled and not self._calibrating
+                select_timeout = 0.20 if throttled else 0.016
                 dirty = False
                 if stream_fd is not None:
                     try:
-                        readable, _, _ = select.select([stream_fd], [], [], 0.014)
+                        readable, _, _ = select.select([stream_fd], [], [], select_timeout)
                     except (OSError, ValueError):
                         readable = []
                         if raw_fd == stream_fd:
@@ -1422,10 +1431,12 @@ class ControllerReaderThread(QThread):
                                 state.mode = "disconnected"
                                 dirty = True
                 else:
-                    time.sleep(0.025)
+                    time.sleep(0.25 if throttled else 0.025)
 
                 # Poll raw physical axes & key bits even while daemon holds EVIOCGRAB
-                if raw_fd is not None:
+                poll_raw_now = (not throttled) or (now - last_raw_poll >= 0.35)
+                if raw_fd is not None and poll_raw_now:
+                    last_raw_poll = now
                     lx_v = read_abs_value(raw_fd, hm.lx_code)
                     ly_v = read_abs_value(raw_fd, hm.ly_code)
                     rx_v = read_abs_value(raw_fd, hm.rx_code)
@@ -1688,11 +1699,17 @@ class ControllerReaderThread(QThread):
                         state.battery_charging = bat_chg
                         dirty = True
 
+                if dirty:
+                    pending_dirty = True
                 now_emit = time.monotonic()
                 while syn_times and syn_times[0] < now_emit - 1.0:
                     syn_times.popleft()
                 state.poll_hz = float(len(syn_times))
-                if dirty or (now_emit - last_emit >= 0.05):
+                min_emit_gap = 0.40 if throttled else 0.016
+                heartbeat_gap = 0.50 if throttled else 0.16
+                elapsed_emit = now_emit - last_emit
+                if (pending_dirty and elapsed_emit >= min_emit_gap) or (elapsed_emit >= heartbeat_gap):
+                    pending_dirty = False
                     last_emit = now_emit
                     snapshot = ControllerState(
                         mode=state.mode,

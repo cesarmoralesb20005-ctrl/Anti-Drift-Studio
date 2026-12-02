@@ -897,22 +897,65 @@ class MainWindow(QMainWindow):
         self._refresh_device_selector()
 
         self._status_timer = QTimer(self)
-        self._status_timer.setInterval(2200)
+        self._status_timer.setInterval(3000)
         self._status_timer.timeout.connect(self._refresh_service_status)
 
         self._profile_watch_timer = QTimer(self)
-        self._profile_watch_timer.setInterval(2500)
+        self._profile_watch_timer.setInterval(3500)
         self._profile_watch_timer.timeout.connect(self._check_auto_game_profile)
 
         self._last_update_result: UpdateCheckResult | None = None
         self._upd_check_manual = False
 
         if start_reader:
+            app_inst = QApplication.instance()
+            if app_inst is not None:
+                app_inst.applicationStateChanged.connect(
+                    lambda _state: self._update_reader_throttle()
+                )
+            self._update_reader_throttle()
             self._reader.start()
             self._status_timer.start()
             self._profile_watch_timer.start()
             QTimer.singleShot(800, self._start_deps_check)
             QTimer.singleShot(1400, self._start_update_check)
+
+    def _is_preview_active(self) -> bool:
+        """Return True when the live controller preview needs full 60Hz repaints."""
+        if not self._start_reader:
+            return True
+        if (
+            not self.isVisible()
+            or self.isMinimized()
+            or not self._left_drawer._target_visible
+        ):
+            return False
+        app_inst = QApplication.instance()
+        if app_inst is not None and app_inst.applicationState() != Qt.ApplicationState.ApplicationActive:
+            return False
+        return True
+
+    def changeEvent(self, event) -> None:  # type: ignore[override]
+        super().changeEvent(event)
+        self._update_reader_throttle()
+
+    def hideEvent(self, event) -> None:  # type: ignore[override]
+        super().hideEvent(event)
+        self._update_reader_throttle()
+
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        self._update_reader_throttle()
+
+    def _update_reader_throttle(self) -> None:
+        reader = getattr(self, "_reader", None)
+        if reader is None or not hasattr(self, "_left_drawer"):
+            return
+        hot = self._is_preview_active()
+        reader.set_background_throttled(not hot)
+        if hot and getattr(self, "_last_state", None) is not None:
+            self._controller_widget.set_controller_state(self._last_state)
+            self._update_simple_readout(self._last_state)
 
     def closeEvent(self, event) -> None:
         if (
@@ -1246,6 +1289,7 @@ class MainWindow(QMainWindow):
             animate = self.isVisible()
             self._apply_controller_panel_visibility(idx == 0, animate=animate)
             self._apply_mh_preview_visibility(idx == mh_idx, animate=animate)
+            self._update_reader_throttle()
             if idx == eq_idx and self._start_reader:
                 self._eq_tab.refresh_audio_devices()
                 self._eq_tab.refresh_app_streams()
@@ -3349,11 +3393,7 @@ class MainWindow(QMainWindow):
         if self._hz_badge.text() != hz_txt:
             self._hz_badge.setText(hz_txt)
 
-        drawer_visible = (
-            (not self._start_reader)
-            or (self.isVisible() and not self.isMinimized() and self._left_drawer.isVisible())
-        )
-        if drawer_visible and not self._sim_btn.isChecked():
+        if self._is_preview_active() and not self._sim_btn.isChecked():
             self._controller_widget.set_controller_state(state)
             self._update_simple_readout(state)
         if state.physical_stable_id != prev_stable or state.connected_count != prev_count or not self._start_reader:
