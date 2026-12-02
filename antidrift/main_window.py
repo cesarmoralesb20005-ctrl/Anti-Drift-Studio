@@ -3319,45 +3319,61 @@ class MainWindow(QMainWindow):
             pad_name = state.physical_name or "Mando conectado"
             if len(pad_name) > 24:
                 pad_name = pad_name[:21] + "..."
-            self._hw_pill.setText(
+            pill_txt = (
                 f"Conectado ({state.connected_count} mandos): {pad_name}"
                 if state.connected_count > 1
                 else f"Conectado: {pad_name}"
             )
+            pill_obj = "PillOk"
             vname_shown = state.virtual_name or self._config.virtual_name
-            self._hw_pill.setToolTip(f"Físico: {state.physical_name}\nEn juegos: {vname_shown}")
-            self._hw_pill.setObjectName("PillOk")
-            self._hz_badge.setText(f"{round(state.poll_hz)} Hz")
+            pill_tip = f"Físico: {state.physical_name}\nEn juegos: {vname_shown}"
+            hz_txt = f"{round(state.poll_hz)} Hz"
             if state.virtual_name and self._config == self._saved_config:
-                self._vname_pill_btn.setText(f"En juegos: {state.virtual_name} ✎")
+                v_txt = f"En juegos: {state.virtual_name} ✎"
+                if self._vname_pill_btn.text() != v_txt:
+                    self._vname_pill_btn.setText(v_txt)
         else:
-            self._hw_pill.setText("Sin mando conectado")
-            self._hw_pill.setToolTip("")
-            self._hw_pill.setObjectName("PillOff")
-            self._hz_badge.setText("0 Hz")
+            pill_txt = "Sin mando conectado"
+            pill_tip = ""
+            pill_obj = "PillOff"
+            hz_txt = "0 Hz"
 
-        self._hw_pill.style().unpolish(self._hw_pill)
-        self._hw_pill.style().polish(self._hw_pill)
+        if self._hw_pill.text() != pill_txt:
+            self._hw_pill.setText(pill_txt)
+        if self._hw_pill.toolTip() != pill_tip:
+            self._hw_pill.setToolTip(pill_tip)
+        if self._hw_pill.objectName() != pill_obj:
+            self._hw_pill.setObjectName(pill_obj)
+            self._hw_pill.style().unpolish(self._hw_pill)
+            self._hw_pill.style().polish(self._hw_pill)
+        if self._hz_badge.text() != hz_txt:
+            self._hz_badge.setText(hz_txt)
 
-        if not self._sim_btn.isChecked():
+        drawer_visible = (
+            (not self._start_reader)
+            or (self.isVisible() and not self.isMinimized() and self._left_drawer.isVisible())
+        )
+        if drawer_visible and not self._sim_btn.isChecked():
             self._controller_widget.set_controller_state(state)
             self._update_simple_readout(state)
-        if state.physical_stable_id != prev_stable or state.connected_count != prev_count:
+        if state.physical_stable_id != prev_stable or state.connected_count != prev_count or not self._start_reader:
             if state.is_wheel or state.controller_family == "wheel":
-                self._wheel_sub_lbl.setText(
+                w_txt = (
                     f"Conectado: {state.physical_name or 'Volante'} · Listo para volante, pedales, shifter y freno de mano."
                 )
             else:
-                self._wheel_sub_lbl.setText(
-                    "Interfaz adaptada exclusivamente para volante, pedales, palanca y freno de mano."
-                )
+                w_txt = "Interfaz adaptada exclusivamente para volante, pedales, palanca y freno de mano."
+            if self._wheel_sub_lbl.text() != w_txt:
+                self._wheel_sub_lbl.setText(w_txt)
             self._refresh_sim_aux_devices()
-        self._sync_active_input_mode()
-        self._refresh_family_badge()
+            self._sync_active_input_mode()
+            self._refresh_family_badge()
         if self._circ_dialog is not None:
             self._circ_dialog.feed_state(state)
-        if state.supported_extra_keys:
-            self._macros_tab.update_detected_extra_keys(state.supported_extra_keys)
+        extra_keys = list(state.supported_extra_keys or [])
+        if extra_keys and extra_keys != getattr(self, "_last_extra_keys_seen", None):
+            self._last_extra_keys_seen = extra_keys
+            self._macros_tab.update_detected_extra_keys(extra_keys)
         if hasattr(self, "_clips_tab"):
             self._clips_tab.process_controller_state(state)
         self._check_connection_sounds(state)
