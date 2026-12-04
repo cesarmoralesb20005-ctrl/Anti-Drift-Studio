@@ -440,6 +440,62 @@ def main():
             parts[key] = obj_p
     bpy.data.objects.remove(btns_obj, do_unlink=True)
 
+    # 6b. Recess PS_Trim_Center behind every faceplate button so depressing buttons never clips the inner backing shell
+    trim_obj = parts.get("PS_Trim_Center")
+    if trim_obj is not None:
+        shell_hidden_btns = (
+            "Btn_A", "Btn_B", "Btn_X", "Btn_Y",
+            "Dpad_Up", "Dpad_Down", "Dpad_Left", "Dpad_Right",
+            "Btn_View", "Btn_Menu",
+        )
+        exposed_trim_btns = ("Btn_Guide", "Btn_Mic")
+
+        btn_cyls = []
+        for bname in shell_hidden_btns:
+            bo = parts.get(bname)
+            if bo is None:
+                continue
+            pts = [bo.matrix_world @ v.co for v in bo.data.vertices]
+            cx = sum(p.x for p in pts) / len(pts)
+            cz = sum(p.z for p in pts) / len(pts)
+            r_btn = max(((p.x - cx) ** 2 + (p.z - cz) ** 2) ** 0.5 for p in pts)
+            target_y = max(max(p.y for p in pts) + 0.008, min(p.y for p in pts) + 0.042)
+            btn_cyls.append((cx, cz, (r_btn + 0.015) ** 2, target_y))
+
+        exposed_data = []
+        for bname in exposed_trim_btns:
+            bo = parts.get(bname)
+            if bo is None:
+                continue
+            pts = [bo.matrix_world @ v.co for v in bo.data.vertices]
+            cx = sum(p.x for p in pts) / len(pts)
+            cz = sum(p.z for p in pts) / len(pts)
+            r_btn = max(((p.x - cx) ** 2 + (p.z - cz) ** 2) ** 0.5 for p in pts)
+            target_y = max(max(p.y for p in pts) + 0.008, min(p.y for p in pts) + 0.036)
+            bo_inv = bo.matrix_world.inverted()
+            ray_dir = (bo_inv.to_3x3() @ Vector((0.0, 1.0, 0.0))).normalized()
+            exposed_data.append((bo, bo_inv, ray_dir, cx, cz, (r_btn + 0.004) ** 2, target_y))
+
+        t_wmat = trim_obj.matrix_world
+        t_inv = t_wmat.inverted()
+        for v in trim_obj.data.vertices:
+            wp = t_wmat @ v.co
+            if wp.y >= -0.02:
+                continue
+            new_y = wp.y
+            for cx, cz, r2, target_y in btn_cyls:
+                if (wp.x - cx) ** 2 + (wp.z - cz) ** 2 <= r2 and new_y < target_y:
+                    new_y = target_y
+            for bo, bo_inv, ray_dir, cx, cz, r2, target_y in exposed_data:
+                if (wp.x - cx) ** 2 + (wp.z - cz) ** 2 <= r2 and new_y < target_y:
+                    ok, _, _, _ = bo.ray_cast(bo_inv @ Vector((wp.x, -1.0, wp.z)), ray_dir)
+                    if ok:
+                        new_y = target_y
+            if new_y > wp.y:
+                wp.y = new_y
+                v.co = t_inv @ wp
+        trim_obj.data.update()
+
     # Create hierarchy & Pivot Empties
     col = bpy.context.scene.collection
     root_empty = bpy.data.objects.new("DualSenseController", None)

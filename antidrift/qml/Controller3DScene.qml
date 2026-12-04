@@ -976,6 +976,7 @@ Item {
             return _nodes["Pivot_RT"].mapPositionToScene(Qt.vector3d(0.02, -0.02, -0.04))
         }
         if (slotId === "core_lat") {
+            if (controllerFamily === "joycon") return Qt.vector3d(0.0, 0.34, 0.05)
             if (_nodes["Pivot_Btn_Guide"]) return _nodes["Pivot_Btn_Guide"].scenePosition
             if (_nodes["Pivot_Btn_Menu"]) return _nodes["Pivot_Btn_Menu"].scenePosition
         }

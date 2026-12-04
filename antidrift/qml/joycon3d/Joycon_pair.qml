@@ -7,6 +7,14 @@ Node {
 
     // Resources
     PrincipledMaterial {
+        id: mat_ShellBack_material
+        objectName: "Mat_ShellBack"
+        baseColor: "#fff88681"
+        roughness: 0.41999998688697815
+        cullMode: PrincipledMaterial.NoCulling
+        alphaMode: PrincipledMaterial.Opaque
+    }
+    PrincipledMaterial {
         id: mat_ABXY_Base_material
         objectName: "Mat_ABXY_Base"
         baseColor: "#ff6f7681"
@@ -23,14 +31,6 @@ Node {
         alphaMode: PrincipledMaterial.Opaque
     }
     PrincipledMaterial {
-        id: mat_ShellBack_material
-        objectName: "Mat_ShellBack"
-        baseColor: "#fff88681"
-        roughness: 0.41999998688697815
-        cullMode: PrincipledMaterial.NoCulling
-        alphaMode: PrincipledMaterial.Opaque
-    }
-    PrincipledMaterial {
         id: mat_Dpad_material
         objectName: "Mat_Dpad"
         baseColor: "#ff6f7681"
@@ -39,18 +39,18 @@ Node {
         alphaMode: PrincipledMaterial.Opaque
     }
     PrincipledMaterial {
-        id: mat_Triggers_material
-        objectName: "Mat_Triggers"
-        baseColor: "#ff656c79"
-        roughness: 0.3799999952316284
-        cullMode: PrincipledMaterial.NoCulling
-        alphaMode: PrincipledMaterial.Opaque
-    }
-    PrincipledMaterial {
         id: mat_Bumpers_material
         objectName: "Mat_Bumpers"
         baseColor: "#ff6c737e"
         roughness: 0.36000001430511475
+        cullMode: PrincipledMaterial.NoCulling
+        alphaMode: PrincipledMaterial.Opaque
+    }
+    PrincipledMaterial {
+        id: mat_Triggers_material
+        objectName: "Mat_Triggers"
+        baseColor: "#ff656c79"
+        roughness: 0.3799999952316284
         cullMode: PrincipledMaterial.NoCulling
         alphaMode: PrincipledMaterial.Opaque
     }
@@ -67,6 +67,14 @@ Node {
         objectName: "Mat_StickRings"
         baseColor: "#ff767b86"
         roughness: 0.3799999952316284
+        cullMode: PrincipledMaterial.NoCulling
+        alphaMode: PrincipledMaterial.Opaque
+    }
+    PrincipledMaterial {
+        id: mat_ShellFront_material
+        objectName: "Mat_ShellFront"
+        baseColor: "#ff38cef8"
+        roughness: 0.41999998688697815
         cullMode: PrincipledMaterial.NoCulling
         alphaMode: PrincipledMaterial.Opaque
     }
@@ -96,39 +104,47 @@ Node {
         cullMode: PrincipledMaterial.NoCulling
         alphaMode: PrincipledMaterial.Opaque
     }
-    PrincipledMaterial {
-        id: mat_ShellFront_material
-        objectName: "Mat_ShellFront"
-        baseColor: "#ff38cef8"
-        roughness: 0.41999998688697815
-        cullMode: PrincipledMaterial.NoCulling
-        alphaMode: PrincipledMaterial.Opaque
-    }
 
     // Nodes:
     Node {
         id: joyConPair
         objectName: "JoyConPair"
         Model {
-            id: jl_BotVoid
-            objectName: "JL_BotVoid"
-            source: "meshes/cylinder_004_mesh.mesh"
+            id: jl_L_Collar
+            objectName: "JL_L_Collar"
+            source: "meshes/jl_L_Collar_Mesh_mesh.mesh"
             materials: [
                 mat_TopTrim_material
             ]
         }
         Model {
-            id: jl_CaptureTrim
-            objectName: "JL_CaptureTrim"
-            source: "meshes/jl_CaptureTrim_Mesh_mesh.mesh"
+            id: jl_Led1
+            objectName: "JL_Led1"
+            source: "meshes/jl_Led1_Mesh_mesh.mesh"
+            materials: [
+                mat_GuideGlow_material
+            ]
+        }
+        Model {
+            id: jl_Led2
+            objectName: "JL_Led2"
+            source: "meshes/jl_Led2_Mesh_mesh.mesh"
             materials: [
                 mat_TopTrim_material
             ]
         }
         Model {
-            id: jl_DpadVoid
-            objectName: "JL_DpadVoid"
-            source: "meshes/cylinder_014_mesh.mesh"
+            id: jl_Led3
+            objectName: "JL_Led3"
+            source: "meshes/jl_Led3_Mesh_mesh.mesh"
+            materials: [
+                mat_TopTrim_material
+            ]
+        }
+        Model {
+            id: jl_Led4
+            objectName: "JL_Led4"
+            source: "meshes/jl_Led4_Mesh_mesh.mesh"
             materials: [
                 mat_TopTrim_material
             ]
@@ -136,23 +152,31 @@ Node {
         Model {
             id: jl_Rail
             objectName: "JL_Rail"
-            source: "meshes/cube_003_mesh.mesh"
+            source: "meshes/jl_Rail_Mesh_mesh.mesh"
             materials: [
                 mat_TopTrim_material
             ]
         }
         Model {
-            id: jl_RailLed
-            objectName: "JL_RailLed"
-            source: "meshes/cube_010_mesh.mesh"
+            id: jl_Release
+            objectName: "JL_Release"
+            source: "meshes/jl_Release_Mesh_mesh.mesh"
             materials: [
-                mat_GuideGlow_material
+                mat_TopTrim_material
+            ]
+        }
+        Model {
+            id: jl_Screw0
+            objectName: "JL_Screw0"
+            source: "meshes/jl_Screw0_Mesh_mesh.mesh"
+            materials: [
+                mat_Ports_material
             ]
         }
         Model {
             id: jl_Screw1
             objectName: "JL_Screw1"
-            source: "meshes/cylinder_017_mesh.mesh"
+            source: "meshes/jl_Screw1_Mesh_mesh.mesh"
             materials: [
                 mat_Ports_material
             ]
@@ -160,7 +184,7 @@ Node {
         Model {
             id: jl_Screw2
             objectName: "JL_Screw2"
-            source: "meshes/cylinder_011_mesh.mesh"
+            source: "meshes/jl_Screw2_Mesh_mesh.mesh"
             materials: [
                 mat_Ports_material
             ]
@@ -168,7 +192,7 @@ Node {
         Model {
             id: jl_Screw3
             objectName: "JL_Screw3"
-            source: "meshes/cylinder_012_mesh.mesh"
+            source: "meshes/jl_Screw3_Mesh_mesh.mesh"
             materials: [
                 mat_Ports_material
             ]
@@ -184,7 +208,7 @@ Node {
         Model {
             id: jl_SL
             objectName: "JL_SL"
-            source: "meshes/cube_006_mesh.mesh"
+            source: "meshes/jl_SL_Mesh_mesh.mesh"
             materials: [
                 mat_TopTrim_material
             ]
@@ -192,15 +216,15 @@ Node {
         Model {
             id: jl_SR
             objectName: "JL_SR"
-            source: "meshes/cube_005_mesh.mesh"
+            source: "meshes/jl_SR_Mesh_mesh.mesh"
             materials: [
                 mat_TopTrim_material
             ]
         }
         Model {
-            id: jl_TopVoid
-            objectName: "JL_TopVoid"
-            source: "meshes/cube_mesh.mesh"
+            id: jl_SyncBtn
+            objectName: "JL_SyncBtn"
+            source: "meshes/jl_SyncBtn_Mesh_mesh.mesh"
             materials: [
                 mat_TopTrim_material
             ]
@@ -380,11 +404,11 @@ Node {
         Node {
             id: pivot_Btn_Share
             objectName: "Pivot_Btn_Share"
-            position: Qt.vector3d(-0.28989, -0.244476, 0.0797606)
+            position: Qt.vector3d(-0.275, -0.214, 0.0972779)
             Model {
                 id: btn_Share
                 objectName: "Btn_Share"
-                source: "meshes/cube_011_mesh.mesh"
+                source: "meshes/btn_Share_Mesh_mesh.mesh"
                 materials: [
                     mat_CenterButtons_material
                 ]
@@ -393,11 +417,11 @@ Node {
         Node {
             id: pivot_Btn_View
             objectName: "Pivot_Btn_View"
-            position: Qt.vector3d(-0.2422, 0.41223, 0.0818636)
+            position: Qt.vector3d(-0.228, 0.428, 0.0955)
             Model {
                 id: btn_View
                 objectName: "Btn_View"
-                source: "meshes/cube_002_mesh.mesh"
+                source: "meshes/btn_View_Mesh_mesh.mesh"
                 materials: [
                     mat_CenterButtons_material
                 ]
@@ -432,7 +456,7 @@ Node {
         Node {
             id: pivot_Dpad_Down
             objectName: "Pivot_Dpad_Down"
-            position: Qt.vector3d(-0.347408, -0.125385, 0.0885736)
+            position: Qt.vector3d(-0.3473, -0.122972, 0.10397)
             Model {
                 id: dpad_Down
                 objectName: "Dpad_Down"
@@ -445,7 +469,7 @@ Node {
         Node {
             id: pivot_Dpad_Left
             objectName: "Pivot_Dpad_Left"
-            position: Qt.vector3d(-0.42573, -0.0469954, 0.0885736)
+            position: Qt.vector3d(-0.423328, -0.047, 0.10397)
             Model {
                 id: dpad_Left
                 objectName: "Dpad_Left"
@@ -458,7 +482,7 @@ Node {
         Node {
             id: pivot_Dpad_Right
             objectName: "Pivot_Dpad_Right"
-            position: Qt.vector3d(-0.268895, -0.0469954, 0.0885736)
+            position: Qt.vector3d(-0.271272, -0.047, 0.10397)
             Model {
                 id: dpad_Right
                 objectName: "Dpad_Right"
@@ -471,7 +495,7 @@ Node {
         Node {
             id: pivot_Dpad_Up
             objectName: "Pivot_Dpad_Up"
-            position: Qt.vector3d(-0.347408, 0.031394, 0.0885736)
+            position: Qt.vector3d(-0.3473, 0.0289723, 0.10397)
             Model {
                 id: dpad_Up
                 objectName: "Dpad_Up"
@@ -482,9 +506,22 @@ Node {
             }
         }
         Node {
+            id: pivot_LB
+            objectName: "Pivot_LB"
+            position: Qt.vector3d(-0.388683, 0.515, 0.0582065)
+            Model {
+                id: bumper_L
+                objectName: "Bumper_L"
+                source: "meshes/bumper_L_Mesh_mesh.mesh"
+                materials: [
+                    mat_Bumpers_material
+                ]
+            }
+        }
+        Node {
             id: pivot_LT
             objectName: "Pivot_LT"
-            position: Qt.vector3d(-0.388824, 0.499043, -0.0230161)
+            position: Qt.vector3d(-0.360765, 0.508158, -0.0150047)
             Model {
                 id: trigger_L
                 objectName: "Trigger_L"
@@ -523,13 +560,14 @@ Node {
         Node {
             id: pivot_StickL
             objectName: "Pivot_StickL"
-            position: Qt.vector3d(-0.347525, 0.24663, 0.0126674)
+            position: Qt.vector3d(-0.347517, 0.246578, 0.0527645)
             Model {
                 id: stickL
                 objectName: "StickL"
-                source: "meshes/cube_012_mesh.mesh"
+                source: "meshes/stickL_mesh.mesh"
                 materials: [
-                    mat_StickCaps_material
+                    mat_StickCaps_material,
+                    mat_StickRings_material
                 ]
             }
         }
