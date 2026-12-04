@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..service_ctrl import MIC_SERVICE_NAME, run_service_action
 from ..widgets.fit_scroll import FitWidthScrollArea
 from .mic_backend import (
     MIC_SOURCE_NAME,
@@ -512,6 +513,13 @@ class MicConsoleTabWidget(QWidget):
             "border-radius:10px; font-size:11px; font-weight:700;"
         )
         hdr.addWidget(self._status_pill)
+        self._btn_restart_mic_svc = QPushButton("↻ Servicio")
+        self._btn_restart_mic_svc.setObjectName("MiniPill")
+        self._btn_restart_mic_svc.setToolTip(
+            "Reinicia solo el servicio del micrófono V8S (antidrift-mic.service)"
+        )
+        self._btn_restart_mic_svc.clicked.connect(self._on_restart_mic_service)
+        hdr.addWidget(self._btn_restart_mic_svc)
         hdr.addStretch()
 
         self._nr_btn = QPushButton("Aislar Voz (Reducción de Ruido)")
@@ -1094,6 +1102,15 @@ class MicConsoleTabWidget(QWidget):
         save_mic_config(self._config)
         self._apply_backend_full()
         self._ensure_meter_running()
+
+    def _on_restart_mic_service(self) -> None:
+        self._backend_note.setText("Reiniciando servicio de micrófono V8S...")
+        ok, msg = run_service_action("restart", MIC_SERVICE_NAME)
+        self._backend_note.setText(
+            "Servicio de micrófono reiniciado." if ok else msg
+        )
+        if ok:
+            QTimer.singleShot(450, self.refresh_sources)
 
     def _on_source_changed(self, _index: int) -> None:
         if self._updating_ui:

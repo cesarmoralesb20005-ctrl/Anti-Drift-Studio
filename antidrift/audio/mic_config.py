@@ -132,8 +132,8 @@ def compute_mic_dsp_params(cfg: MicConsoleConfig) -> dict[str, float]:
     """Compute exact PipeWire filter-chain & LADSPA parameters from MicConsoleConfig."""
     c = MicConsoleConfig(**asdict(cfg)).sanitized()
 
-    # High-pass filter cuts desk thumps / AC hum when noise reduction or gate is active
-    hp_freq = 115.0 if (c.noise_reduction or c.gate_enabled) else 25.0
+    # High-pass filter cuts sub-bass desk thumps / AC hum without thinning male voice fundamentals (~80-120 Hz)
+    hp_freq = 65.0 if (c.noise_reduction or c.gate_enabled) else 25.0
 
     # OBS Noise Suppression modes:
     # - "rnnoise" (OBS Avanzado): neural net active (Dry Mix = 0.0), Speex bypassed

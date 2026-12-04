@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtMultimedia import QVideoFrame
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QFrame, QScrollArea, QSizePolicy, QWidget
+
+APP_LOGO_SVG_PATH = Path(__file__).resolve().parent.parent.parent / "assets" / "antidrift-studio.svg"
 
 # Official b7. vector mark (based on b7software/b7/logos/b7.svg)
 B7_MARK_SVG = b"""<svg version="1.2" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800">
@@ -48,6 +52,65 @@ class B7MarkWidget(QWidget):
         p.drawRoundedRect(r, 7.0, 7.0)
         inner = r.adjusted(5.0, 5.0, -5.0, -5.0)
         self._renderer.render(p, inner)
+
+
+def build_b7_badge_icon() -> QIcon:
+    """Paint the crisp b7software geometric badge icon."""
+    pm = QPixmap(64, 64)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.setPen(QPen(QColor("#1E2630"), 2.0))
+    p.setBrush(QColor("#090B0E"))
+    p.drawRoundedRect(QRectF(4, 4, 56, 56), 11, 11)
+    QSvgRenderer(QByteArray(B7_MARK_SVG)).render(p, QRectF(12, 12, 40, 40))
+    p.end()
+    return QIcon(pm)
+
+
+def build_app_icon() -> QIcon:
+    """Build a multi-size QIcon from assets/antidrift-studio.svg (fallback to b7 badge)."""
+    if APP_LOGO_SVG_PATH.is_file():
+        renderer = QSvgRenderer(str(APP_LOGO_SVG_PATH))
+        if renderer.isValid():
+            icon = QIcon()
+            for sz in (16, 24, 32, 48, 64, 128, 256):
+                pm = QPixmap(sz, sz)
+                pm.fill(Qt.transparent)
+                p = QPainter(pm)
+                p.setRenderHint(QPainter.Antialiasing, True)
+                renderer.render(p, QRectF(0, 0, sz, sz))
+                p.end()
+                icon.addPixmap(pm)
+            return icon
+
+    return build_b7_badge_icon()
+
+
+class AppLogoWidget(QWidget):
+    """Crisp DPI-independent Anti-Drift Studio official app icon widget."""
+
+    def __init__(self, size: int = 34, parent=None) -> None:
+        super().__init__(parent)
+        self._has_official = False
+        if APP_LOGO_SVG_PATH.is_file():
+            self._renderer = QSvgRenderer(str(APP_LOGO_SVG_PATH), self)
+            self._has_official = self._renderer.isValid()
+        if not self._has_official:
+            self._renderer = QSvgRenderer(QByteArray(B7_MARK_SVG), self)
+        self.setFixedSize(size, size)
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        if self._has_official:
+            self._renderer.render(p, QRectF(0.0, 0.0, self.width(), self.height()))
+            return
+        r = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
+        p.setPen(QPen(QColor("#1E2630"), 1.0))
+        p.setBrush(QColor("#0D1116"))
+        p.drawRoundedRect(r, 7.0, 7.0)
+        self._renderer.render(p, r.adjusted(5.0, 5.0, -5.0, -5.0))
 
 
 class FitWidthScrollArea(QScrollArea):

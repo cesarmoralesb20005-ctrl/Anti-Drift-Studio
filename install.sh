@@ -125,6 +125,34 @@ else
     "$PROJECT_DIR/.venv/bin/pip" install -r "$PROJECT_DIR/requirements.txt"
 fi
 
+CLIPS_PY="$PROJECT_DIR/.venv/bin/python"
+if [ ! -x "$CLIPS_PY" ]; then
+    CLIPS_PY="$(command -v python3)"
+fi
+cat > "$SYSTEMD_USER_DIR/antidrift-clips.service" <<EOF
+[Unit]
+Description=Anti-Drift Studio Clips, Hotkeys & Voice Daemon
+After=graphical-session.target pipewire.service pipewire-pulse.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+WorkingDirectory=$PROJECT_DIR
+ExecStart=$CLIPS_PY -m antidrift.clips.daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target default.target
+EOF
+
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS >/dev/null 2>&1 || true
+    systemctl --user daemon-reload || true
+    systemctl --user enable --now antidrift-clips.service || true
+    systemctl --user restart antidrift-clips.service || true
+fi
+
 echo "[4/5] Verificando motor de Clips (GPU Screen Recorder) y modelo de voz..."
 if ! command -v gpu-screen-recorder >/dev/null 2>&1; then
     if command -v flatpak >/dev/null 2>&1; then
@@ -145,14 +173,23 @@ fi
 
 chmod +x "$PROJECT_DIR/run.sh"
 
-echo "[5/5] Creando acceso directo en el menú de aplicaciones..."
+echo "[5/5] Instalando icono oficial y acceso directo en el menú de aplicaciones..."
+ICON_SVG_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
+ICON_PNG_DIR="$HOME/.local/share/icons/hicolor/512x512/apps"
+mkdir -p "$ICON_SVG_DIR" "$ICON_PNG_DIR"
+if [ -f "$PROJECT_DIR/assets/antidrift-studio.svg" ]; then
+    install -m 0644 "$PROJECT_DIR/assets/antidrift-studio.svg" "$ICON_SVG_DIR/antidrift-studio.svg"
+fi
+if [ -f "$PROJECT_DIR/assets/antidrift-studio.png" ]; then
+    install -m 0644 "$PROJECT_DIR/assets/antidrift-studio.png" "$ICON_PNG_DIR/antidrift-studio.png"
+fi
 cat > "$APPS_DIR/xbox-antidrift-gui.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Anti-Drift Studio
 Comment=Calibración universal, macros, baja latencia y clips por voz
 Exec=$PROJECT_DIR/run.sh
-Icon=input-gaming
+Icon=antidrift-studio
 Terminal=false
 Categories=Utility;Game;Settings;
 EOF

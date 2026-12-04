@@ -326,17 +326,6 @@ def generate_pipewire_mic_conf(cfg: MicConsoleConfig, target_source: str = "") -
         )
         chain_ports.append(("mic_gate:Input", "mic_gate:Output"))
 
-    nodes.extend([
-        f'                    {{ type = builtin name = mic_bass label = bq_lowshelf control = {{ "Freq" = 140.0 "Q" = 0.707 "Gain" = {dsp["bass_db"]:.2f} }} }}',
-        f'                    {{ type = builtin name = mic_mid label = bq_peaking control = {{ "Freq" = 1800.0 "Q" = 1.0 "Gain" = {dsp["mid_db"]:.2f} }} }}',
-        f'                    {{ type = builtin name = mic_treble label = bq_highshelf control = {{ "Freq" = 4500.0 "Q" = 0.707 "Gain" = {dsp["treble_db"]:.2f} }} }}',
-    ])
-    chain_ports.extend([
-        ("mic_bass:In", "mic_bass:Out"),
-        ("mic_mid:In", "mic_mid:Out"),
-        ("mic_treble:In", "mic_treble:Out"),
-    ])
-
     if comp_so:
         nodes.append(
             f'                    {{ type = ladspa name = mic_comp plugin = "{comp_so}" label = "sc4m" control = {{ '
@@ -344,6 +333,18 @@ def generate_pipewire_mic_conf(cfg: MicConsoleConfig, target_source: str = "") -
             f'"Makeup gain (dB)" = {dsp["comp_makeup_db"]:.2f} }} }}'
         )
         chain_ports.append(("mic_comp:Input", "mic_comp:Output"))
+
+    # Voice-tuned 3-band EQ placed AFTER compressor so bass/treble boosts aren't squashed by compression
+    nodes.extend([
+        f'                    {{ type = builtin name = mic_bass label = bq_lowshelf control = {{ "Freq" = 240.0 "Q" = 0.650 "Gain" = {dsp["bass_db"]:.2f} }} }}',
+        f'                    {{ type = builtin name = mic_mid label = bq_peaking control = {{ "Freq" = 1100.0 "Q" = 0.750 "Gain" = {dsp["mid_db"]:.2f} }} }}',
+        f'                    {{ type = builtin name = mic_treble label = bq_highshelf control = {{ "Freq" = 4500.0 "Q" = 0.707 "Gain" = {dsp["treble_db"]:.2f} }} }}',
+    ])
+    chain_ports.extend([
+        ("mic_bass:In", "mic_bass:Out"),
+        ("mic_mid:In", "mic_mid:Out"),
+        ("mic_treble:In", "mic_treble:Out"),
+    ])
 
     if echo_so:
         nodes.append(
@@ -543,8 +544,13 @@ def apply_mic_live_params(cfg: MicConsoleConfig) -> bool:
 
     tokens = [
         f'"mic_hp:Freq" {dsp["hp_freq"]:.1f}',
+        '"mic_bass:Freq" 240.0',
+        '"mic_bass:Q" 0.650',
         f'"mic_bass:Gain" {dsp["bass_db"]:.2f}',
+        '"mic_mid:Freq" 1100.0',
+        '"mic_mid:Q" 0.750',
         f'"mic_mid:Gain" {dsp["mid_db"]:.2f}',
+        '"mic_treble:Freq" 4500.0',
         f'"mic_treble:Gain" {dsp["treble_db"]:.2f}',
         f'"mic_gain:Mult" {dsp["output_mult"]:.4f}',
     ]

@@ -9,6 +9,21 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 VALID_SESSION_MODES = ("off", "selective", "global")
+DEFAULT_DESKTOP_BLACKLIST = (
+    "plasmashell",
+    "kwin_wayland",
+    "kwin_x11",
+    "kded6",
+    "krunner",
+    "ksmserver",
+    "ksplashqml",
+    "kscreenlocker_greet",
+    "xdg-desktop-portal-kde",
+    "xdg-desktop-portal",
+    "xdg-desktop-portal-gtk",
+    "powerdevil",
+    "systemsettings",
+)
 VALID_POSITIONS = (
     "top-left",
     "top-center",
@@ -390,6 +405,8 @@ def render_mangohud_conf(
     if eff.io_stats:
         lines.append("io_read")
         lines.append("io_write")
+    if rule is None:
+        lines.append(f"blacklist={','.join(DEFAULT_DESKTOP_BLACKLIST)}")
 
     lines.extend(
         [

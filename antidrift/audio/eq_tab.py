@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..service_ctrl import EQ_SERVICE_NAME, run_service_action
 from ..widgets.fit_scroll import FitWidthScrollArea
 from .mic_tab import MicConsoleTabWidget
 from .eq_backend import (
@@ -561,6 +562,11 @@ class EqTabWidget(QWidget):
             self._sync_master_volume_only()
         self.refresh_app_streams()
 
+    def _on_restart_eq_service(self) -> None:
+        ok, _msg = run_service_action("restart", EQ_SERVICE_NAME)
+        if ok:
+            QTimer.singleShot(450, self._initial_sync)
+
     def _on_periodic_mixer_poll(self) -> None:
         if self._start_background and self.isVisible():
             self._sync_master_volume_only()
@@ -632,6 +638,14 @@ class EqTabWidget(QWidget):
         )
         self._btn_bypass.toggled.connect(self._on_bypass_toggled)
         hdr_row.addWidget(self._btn_bypass)
+
+        self._btn_restart_eq_svc = QPushButton("↻ Servicio")
+        self._btn_restart_eq_svc.setObjectName("MiniPill")
+        self._btn_restart_eq_svc.setToolTip(
+            "Reinicia solo el servicio de audio EQ (antidrift-eq.service) sin afectar mando ni clips"
+        )
+        self._btn_restart_eq_svc.clicked.connect(self._on_restart_eq_service)
+        hdr_row.addWidget(self._btn_restart_eq_svc)
         hdr_row.addStretch(1)
 
         t_lay.addLayout(hdr_row)

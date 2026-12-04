@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" width="800" height="800">
+  <defs>
+    <linearGradient id="b7-emerald-bg" gradientUnits="userSpaceOnUse" x1="56" y1="56" x2="744" y2="744">
+      <stop offset="0%" stop-color="#047857"/>
+      <stop offset="52%" stop-color="#059669"/>
+      <stop offset="100%" stop-color="#A7F3D0"/>
+    </linearGradient>
+    <clipPath id="well-clip">
+      <circle cx="400" cy="400" r="176"/>
+    </clipPath>
+  </defs>
+  <rect x="56" y="56" width="688" height="688" rx="156" fill="url(#b7-emerald-bg)"/>
+  <rect x="82" y="82" width="636" height="636" rx="134" fill="none" stroke="#D1FAE5" stroke-opacity="0.55" stroke-width="5"/>
+
+  <!-- Outer white collar & recessed emerald well -->
+  <circle cx="400" cy="400" r="224" fill="#FFFFFF"/>
+  <circle cx="400" cy="400" r="176" fill="#065F46"/>
+
+  <!-- Layer 1: Light silver-grey spherical lower dome, 100% centered at (400, 400) -->
+  <g clip-path="url(#well-clip)">
+    <circle cx="400" cy="400" r="138" fill="#E2E8F0" stroke="#94A3B8" stroke-width="5"/>
+    <circle cx="400" cy="400" r="102" fill="none" stroke="#94A3B8" stroke-width="4" stroke-opacity="0.40"/>
+  </g>
+
+  <!-- Layer 2: Stout, shorter cylindrical stem emerging from centered dome -->
+  <path d="M 290 342 L 376 342 A 34 58 0 0 1 376 458 L 290 458 Z"
+        fill="#CBD5E1" stroke="#64748B" stroke-width="5" stroke-linejoin="round"/>
+
+  <!-- Layer 3: Dark matte rubber thumbstick cap displaced left -->
+  <ellipse cx="288" cy="400" rx="86" ry="128" fill="#1E293B"/>
+  <ellipse cx="274" cy="400" rx="86" ry="128" fill="#0F172A" stroke="#334155" stroke-width="6"/>
+  <ellipse cx="269" cy="400" rx="59" ry="90" fill="none" stroke="#334155" stroke-width="7"/>
+  <ellipse cx="269" cy="400" rx="16" ry="23" fill="#1E293B"/>
+
+  <!-- Official b7. emerald square dot bottom-right -->
+  <rect x="588" y="588" width="76" height="76" fill="#059669"/>
+</svg>

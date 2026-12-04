@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict, dataclass, fields, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 from .config import AntiDriftConfig
@@ -102,6 +102,8 @@ class ProfileStore:
     profiles: list[GameProfile]
     sound_profile: str = "frutiger"
     ui_theme: str = "solid_dark"
+    controller_view_mode: str = "2d"  # "2d" | "3d"
+    controller_3d_colors: dict[str, str] = field(default_factory=dict)
 
 
 def default_profiles() -> list[GameProfile]:
@@ -233,6 +235,14 @@ def load_profile_store(path: Path | None = None) -> ProfileStore:
         profiles = [_profile_from_dict(item, idx) for idx, item in enumerate(raw_profiles)]
         if not profiles:
             profiles = default_profiles()
+        raw_view = str(data.get("controller_view_mode", "2d") or "2d").strip().lower()
+        view_mode = raw_view if raw_view in ("2d", "3d") else "2d"
+        raw_colors = data.get("controller_3d_colors")
+        colors_map = (
+            {str(k): str(v) for k, v in raw_colors.items() if isinstance(k, str) and isinstance(v, str)}
+            if isinstance(raw_colors, dict)
+            else {}
+        )
         return ProfileStore(
             active_id=str(data.get("active_id", profiles[0].id)),
             auto_switch=bool(data.get("auto_switch", False)),
@@ -240,6 +250,8 @@ def load_profile_store(path: Path | None = None) -> ProfileStore:
             profiles=profiles,
             sound_profile=str(data.get("sound_profile", "frutiger") or "frutiger"),
             ui_theme=str(data.get("ui_theme", "solid_dark") or "solid_dark"),
+            controller_view_mode=view_mode,
+            controller_3d_colors=colors_map,
         )
     except (OSError, ValueError, TypeError):
         return ProfileStore(
@@ -262,6 +274,8 @@ def save_profile_store(
         "minimize_to_tray": store.minimize_to_tray,
         "sound_profile": store.sound_profile,
         "ui_theme": store.ui_theme,
+        "controller_view_mode": store.controller_view_mode,
+        "controller_3d_colors": dict(store.controller_3d_colors or {}),
         "profiles": [asdict(p) for p in store.profiles],
     }
     target.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")

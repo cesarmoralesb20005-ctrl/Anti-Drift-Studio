@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import os
+from pathlib import Path
+import socket
+import threading
 import time
 
 from PySide6.QtCore import (
@@ -57,6 +61,7 @@ from PySide6.QtWidgets import (
 
 from .audio.eq_tab import EqTabWidget
 from .clips.clips_tab import ClipsTabWidget
+from .clips.daemon_client import GUI_CTL_SOCKET
 from .clips.desktop_notifier import DesktopClipNotifier
 from .config import (
     AXIS_MAX,
@@ -103,9 +108,12 @@ from .profiles import (
     save_profile_store,
 )
 from .service_ctrl import (
+    SERVICE_NAME,
+    STUDIO_SERVICES,
     check_sdl_ignore_env,
     check_uinput_access,
     ensure_sdl_ignore_device,
+    get_all_services_status,
     get_service_logs,
     get_service_status,
     is_app_autostart_enabled,
@@ -122,8 +130,10 @@ from .updater import (
     restart_application,
 )
 from .widgets.circularity_dialog import CircularityTestDialog
+from .widgets.controller_3d_widget import Controller3DWidget
 from .widgets.controller_widget import ControllerWidget
-from .widgets.fit_scroll import B7_MARK_SVG, B7MarkWidget, FitWidthScrollArea, GridRootWidget
+from .widgets.fit_scroll import AppLogoWidget, FitWidthScrollArea, GridRootWidget, build_app_icon, build_b7_badge_icon
+from .widgets.gunsmith_stage import GunsmithStageWidget
 from .widgets.macros_tab import MacrosTabWidget
 from .widgets.stick_plot_widget import StickPlotWidget
 
@@ -550,17 +560,8 @@ APP_STYLESHEET = build_app_stylesheet("solid_dark")
 
 
 def _create_tray_icon() -> QIcon:
-    """Paint the crisp b7software geometric badge for the system tray & window."""
-    pm = QPixmap(64, 64)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing, True)
-    p.setPen(QPen(QColor("#1E2630"), 2.0))
-    p.setBrush(QColor("#090B0E"))
-    p.drawRoundedRect(QRectF(4, 4, 56, 56), 11, 11)
-    QSvgRenderer(QByteArray(B7_MARK_SVG)).render(p, QRectF(12, 12, 40, 40))
-    p.end()
-    return QIcon(pm)
+    """Return the crisp b7software geometric badge for the system tray."""
+    return build_b7_badge_icon()
 
 
 class _DepsCheckThread(QThread):
@@ -843,10 +844,21 @@ class _SlidingDrawer(QWidget):
 class MainWindow(QMainWindow):
     """Streamlined universal anti-drift, profile, and macro desktop studio."""
 
-    def __init__(self, start_reader: bool = True, enable_tray: bool = True) -> None:
+    _gui_open_clip_signal = Signal(str, str)
+
+    def __init__(
+        self,
+        start_reader: bool = True,
+        enable_tray: bool = True,
+        initial_clip_path: str = "",
+    ) -> None:
         super().__init__()
+        self._gui_open_clip_signal.connect(self._on_open_clip_from_notification)
+        self._gui_ctl_stop = threading.Event()
+        self._gui_ctl_thread: threading.Thread | None = None
+        self._gui_ctl_sock: socket.socket | None = None
         self.setWindowTitle("Anti-Drift Studio")
-        self.setWindowIcon(_create_tray_icon())
+        self.setWindowIcon(build_app_icon())
         self.resize(1180, 770)
         self.setMinimumSize(980, 660)
         self.setStyleSheet(APP_STYLESHEET)
@@ -879,6 +891,8 @@ class MainWindow(QMainWindow):
             self._notifier = DesktopClipNotifier(self)
             self._notifier.open_clip_requested.connect(self._on_open_clip_from_notification)
             self._notifier.start()
+            if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+                self._start_gui_ctl_server()
 
         self._reader: ControllerReaderThread | None = None
         if start_reader:
@@ -919,16 +933,35 @@ class MainWindow(QMainWindow):
             self._profile_watch_timer.start()
             QTimer.singleShot(800, self._start_deps_check)
             QTimer.singleShot(1400, self._start_update_check)
+        if initial_clip_path:
+            QTimer.singleShot(
+                150,
+                lambda p=initial_clip_path: self._on_open_clip_from_notification(p, ""),
+            )
+
+    def _is_gunsmith_3d_active(self) -> bool:
+        """True when full-stage 3D Gunsmith calibration replaces the left drawer."""
+        if getattr(self, "_active_view_mode", "2d") != "3d":
+            return False
+        if not hasattr(self, "_drift_root_stack"):
+            return False
+        return not self._is_wheel_ui_active()
 
     def _is_preview_active(self) -> bool:
         """Return True when the live controller preview needs full 60Hz repaints."""
         if not self._start_reader:
             return True
-        if (
-            not self.isVisible()
-            or self.isMinimized()
-            or not self._left_drawer._target_visible
-        ):
+        if not self.isVisible() or self.isMinimized():
+            return False
+        on_drift_tab = (
+            self._main_tabs.currentIndex() == 0
+            if hasattr(self, "_main_tabs")
+            else True
+        )
+        preview_visible = self._left_drawer._target_visible or (
+            on_drift_tab and self._is_gunsmith_3d_active()
+        )
+        if not preview_visible:
             return False
         app_inst = QApplication.instance()
         if app_inst is not None and app_inst.applicationState() != Qt.ApplicationState.ApplicationActive:
@@ -955,6 +988,8 @@ class MainWindow(QMainWindow):
         reader.set_background_throttled(not hot)
         if hot and getattr(self, "_last_state", None) is not None:
             self._controller_widget.set_controller_state(self._last_state)
+            if getattr(self, "_controller_3d_widget", None) is not None:
+                self._controller_3d_widget.set_controller_state(self._last_state)
             self._update_simple_readout(self._last_state)
 
     def closeEvent(self, event) -> None:
@@ -977,6 +1012,7 @@ class MainWindow(QMainWindow):
 
         self._status_timer.stop()
         self._profile_watch_timer.stop()
+        self._stop_gui_ctl_server()
         if self._notifier is not None:
             self._notifier.stop()
         if hasattr(self, "_eq_tab"):
@@ -1067,7 +1103,7 @@ class MainWindow(QMainWindow):
         ws_lay.setSpacing(10)
 
         self._left_panel = self._build_left_panel()
-        self._left_drawer = _SlidingDrawer(self._left_panel, expanded_width=505)
+        self._left_drawer = _SlidingDrawer(self._left_panel, expanded_width=548)
         self._mh_preview_panel = self._mangohud_tab.take_preview_panel()
         self._mh_drawer = _SlidingDrawer(self._mh_preview_panel, expanded_width=455)
         self._panel_anim_group: QParallelAnimationGroup | None = None
@@ -1081,6 +1117,9 @@ class MainWindow(QMainWindow):
         self._left_drawer.set_open(cur_tab == 0, animate=False)
         self._mh_drawer.set_open(cur_tab == self._mh_tab_idx, animate=False)
 
+        if self._profile_store.controller_view_mode == "3d":
+            self._apply_controller_view_mode("3d", persist=False)
+
         self.setStatusBar(QStatusBar())
         self.statusBar().showMessage("Listo · Conecta cualquier mando USB o Bluetooth.")
 
@@ -1091,7 +1130,7 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(14, 8, 14, 8)
         lay.setSpacing(12)
 
-        lay.addWidget(B7MarkWidget(34))
+        lay.addWidget(AppLogoWidget(34))
 
         title = QLabel(
             "Anti-Drift Studio <span style='color:#059669;'>■</span>"
@@ -1128,7 +1167,8 @@ class MainWindow(QMainWindow):
         c_lay.setSpacing(8)
 
         top_row = QHBoxLayout()
-        hdr = QLabel("Tu mando en vivo")
+        top_row.setSpacing(4)
+        hdr = QLabel("Mando en vivo")
         hdr.setObjectName("SectionTitle")
         top_row.addWidget(hdr)
         top_row.addStretch(1)
@@ -1162,6 +1202,16 @@ class MainWindow(QMainWindow):
         self._family_btn.setMenu(fam_menu)
         top_row.addWidget(self._family_btn)
 
+        self._view_3d_btn = QPushButton("3D")
+        self._view_3d_btn.setObjectName("MiniPill")
+        self._view_3d_btn.setCheckable(True)
+        self._view_3d_btn.setChecked(self._profile_store.controller_view_mode == "3d")
+        self._view_3d_btn.setToolTip(
+            "Alternar entre vista vectorial 2D y modelo 3D interactivo (Xbox Series · QtQuick3D)"
+        )
+        self._view_3d_btn.toggled.connect(self._on_toggle_3d_view)
+        top_row.addWidget(self._view_3d_btn)
+
         self._sim_btn = QPushButton("Probar sin mando")
         self._sim_btn.setObjectName("MiniPill")
         self._sim_btn.setCheckable(True)
@@ -1192,11 +1242,16 @@ class MainWindow(QMainWindow):
         self._hw_pill.setAlignment(Qt.AlignCenter)
         c_lay.addWidget(self._hw_pill)
 
+        self._ctrl_view_stack = QStackedWidget()
         self._controller_widget = ControllerWidget()
         self._controller_widget.simulated_state_changed.connect(
-            self._update_simple_readout
+            self._on_simulated_preview_state
         )
-        c_lay.addWidget(self._controller_widget, 1)
+        self._ctrl_view_stack.addWidget(self._controller_widget)
+        self._controller_3d_widget: Controller3DWidget | None = None
+        self._gunsmith_stage: GunsmithStageWidget | None = None
+        self._active_view_mode: str = "2d"
+        c_lay.addWidget(self._ctrl_view_stack, 1)
 
         legend = QLabel(
             "<span style='color:#F43F5E;'>● Entrada real</span> &nbsp;&nbsp;·&nbsp;&nbsp;"
@@ -1303,8 +1358,9 @@ class MainWindow(QMainWindow):
         self._mh_tab_idx = mh_idx
 
     def _apply_controller_panel_visibility(self, show: bool, *, animate: bool = True) -> None:
-        """Show the live controller drawer ONLY on Arreglar Drift, with smooth slide + fade."""
-        self._left_drawer.set_open(show, animate=animate)
+        """Show the live controller drawer ONLY on Arreglar Drift in 2D mode."""
+        want_open = bool(show) and not self._is_gunsmith_3d_active()
+        self._left_drawer.set_open(want_open, animate=animate)
         self._panel_anim_group = self._left_drawer._anim_group
 
     def _apply_mh_preview_visibility(self, show: bool, *, animate: bool = True) -> None:
@@ -1313,7 +1369,15 @@ class MainWindow(QMainWindow):
 
     def _build_drift_tab(self) -> QWidget:
         tab = QWidget()
-        outer = QVBoxLayout(tab)
+        tab_root_lay = QVBoxLayout(tab)
+        tab_root_lay.setContentsMargins(0, 0, 0, 0)
+        tab_root_lay.setSpacing(0)
+
+        self._drift_root_stack = QStackedWidget()
+        tab_root_lay.addWidget(self._drift_root_stack, 1)
+
+        self._classic_drift_widget = QWidget()
+        outer = QVBoxLayout(self._classic_drift_widget)
         outer.setContentsMargins(0, 6, 0, 0)
         outer.setSpacing(10)
         outer.addWidget(self._prof_bar)
@@ -1605,6 +1669,7 @@ class MainWindow(QMainWindow):
         f_lay.addWidget(self._btn_apply)
 
         outer.addWidget(footer)
+        self._drift_root_stack.addWidget(self._classic_drift_widget)
         return tab
 
     def _add_wheel_slider(
@@ -2135,6 +2200,22 @@ class MainWindow(QMainWindow):
         theme_row.addWidget(self._theme_combo, 1)
         d_lay.addLayout(theme_row)
 
+        view_row = QHBoxLayout()
+        view_row.addWidget(QLabel("Visualizador del mando:"))
+        self._view_mode_combo = QComboBox()
+        self._view_mode_combo.addItem("2D Vectorial (Clásico)", "2d")
+        self._view_mode_combo.addItem("3D Interactivo (Xbox Series · QtQuick 3D)", "3d")
+        v_idx = self._view_mode_combo.findData(self._profile_store.controller_view_mode)
+        if v_idx >= 0:
+            self._view_mode_combo.setCurrentIndex(v_idx)
+        self._view_mode_combo.currentIndexChanged.connect(self._on_view_mode_combo_changed)
+        view_row.addWidget(self._view_mode_combo, 1)
+        self._btn_sys_3d_colors = QPushButton("Colores 3D...")
+        self._btn_sys_3d_colors.setObjectName("MiniPill")
+        self._btn_sys_3d_colors.clicked.connect(self._on_open_3d_colors_dialog)
+        view_row.addWidget(self._btn_sys_3d_colors)
+        d_lay.addLayout(view_row)
+
         sfx_row = QHBoxLayout()
         sfx_row.addWidget(QLabel("Perfil de efectos de sonido:"))
         self._sound_profile_combo = QComboBox()
@@ -2212,6 +2293,43 @@ class MainWindow(QMainWindow):
         btn_row.addStretch(1)
         h_lay.addLayout(btn_row)
         lay.addWidget(health_card)
+
+        # Card: Independent Systemd Services
+        svc_card = QFrame()
+        svc_card.setObjectName("Card")
+        s_lay = QVBoxLayout(svc_card)
+        s_lay.setContentsMargins(14, 12, 14, 12)
+        s_lay.setSpacing(6)
+        s_hdr = QHBoxLayout()
+        s_title = QLabel("Servicios independientes (systemd)")
+        s_title.setObjectName("SectionTitle")
+        s_note = QLabel(
+            "Cada función corre en su propio servicio para poder reiniciar solo la que falle"
+        )
+        s_note.setObjectName("MutedNote")
+        s_hdr.addWidget(s_title)
+        s_hdr.addStretch(1)
+        s_hdr.addWidget(s_note)
+        s_lay.addLayout(s_hdr)
+
+        self._svc_status_labels: dict[str, QLabel] = {}
+        for unit_name, friendly in STUDIO_SERVICES:
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            name_lbl = QLabel(f"<b>{friendly}</b> <span style='color:#94A3B8;'>({unit_name})</span>")
+            row.addWidget(name_lbl)
+            st_lbl = QLabel("comprobando...")
+            st_lbl.setStyleSheet("color: #94A3B8; font-size: 12px;")
+            row.addWidget(st_lbl, 1)
+            btn_u = QPushButton("Reiniciar")
+            btn_u.setObjectName("MiniPill")
+            btn_u.clicked.connect(
+                lambda _=False, u=unit_name: self._run_svc("restart", u)
+            )
+            row.addWidget(btn_u)
+            s_lay.addLayout(row)
+            self._svc_status_labels[unit_name] = st_lbl
+        lay.addWidget(svc_card)
 
         # Card: Optional Dependencies (MangoHud, GameMode, GSR, Vosk)
         opt_card = QFrame()
@@ -2317,9 +2435,16 @@ class MainWindow(QMainWindow):
         l_lay = QVBoxLayout(self._log_card)
         l_lay.setContentsMargins(12, 10, 12, 10)
         l_lay.setSpacing(6)
+        log_bar = QHBoxLayout()
+        self._log_svc_combo = QComboBox()
+        for unit_name, friendly in STUDIO_SERVICES:
+            self._log_svc_combo.addItem(f"{friendly} ({unit_name})", unit_name)
+        log_bar.addWidget(self._log_svc_combo)
+        log_bar.addStretch(1)
         btn_logs = QPushButton("Actualizar registro")
         btn_logs.clicked.connect(self._refresh_logs)
-        l_lay.addWidget(btn_logs, 0, Qt.AlignRight)
+        log_bar.addWidget(btn_logs)
+        l_lay.addLayout(log_bar)
         self._log_view = QPlainTextEdit()
         self._log_view.setReadOnly(True)
         l_lay.addWidget(self._log_view, 1)
@@ -2359,6 +2484,8 @@ class MainWindow(QMainWindow):
         cur = self._current_profile()
         self._prof_proc_edit.setText(cur.auto_process if cur else "")
         self._btn_del_prof.setEnabled(len(self._profile_store.profiles) > 1)
+        if getattr(self, "_gunsmith_stage", None) is not None:
+            self._gunsmith_stage.set_profile_title(cur.name if cur else "General")
         self._rebuild_tray_profiles_menu()
 
     def _rebuild_tray_profiles_menu(self) -> None:
@@ -2475,6 +2602,130 @@ class MainWindow(QMainWindow):
         self.style().polish(self)
         self._profile_store.ui_theme = theme_key
         save_profile_store(self._profile_store)
+        if getattr(self, "_controller_3d_widget", None) is not None:
+            t_map = UI_THEMES.get(theme_key, UI_THEMES["solid_dark"])
+            self._controller_3d_widget.set_background_color(t_map["inset_bg"])
+
+    def _ensure_3d_widget(self) -> Controller3DWidget:
+        if self._controller_3d_widget is None:
+            t_map = UI_THEMES.get(self._profile_store.ui_theme, UI_THEMES["solid_dark"])
+            w3d = Controller3DWidget(palette=self._profile_store.controller_3d_colors, parent=self)
+            w3d.set_background_color(t_map["inset_bg"])
+            w3d.set_family_override(self._family_override)
+            w3d.set_config_preview(self._config)
+            w3d.set_controller_state(self._last_state)
+            w3d.palette_changed.connect(self._on_3d_palette_changed)
+            self._controller_3d_widget = w3d
+        return self._controller_3d_widget
+
+    def _ensure_gunsmith_stage(self) -> GunsmithStageWidget:
+        if self._gunsmith_stage is None:
+            w3d = self._ensure_3d_widget()
+            w3d.set_gunsmith_mode(True)
+            gs = GunsmithStageWidget(w3d, parent=self)
+            gs.config_changed.connect(self._on_gunsmith_config_changed)
+            gs.switch_to_2d_requested.connect(lambda: self._apply_controller_view_mode("2d", persist=True))
+            gs.auto_calibrate_requested.connect(self._on_start_auto_calibration)
+            gs.circularity_test_requested.connect(self._on_open_circularity_test)
+            gs.capture_center_requested.connect(self._capture_raw_center)
+            gs.toggle_simulator_requested.connect(self._sim_btn.setChecked)
+            gs.reconnect_requested.connect(self._on_reconnect_controller)
+            gs.apply_changes_requested.connect(self._on_save_and_apply)
+            gs.revert_changes_requested.connect(self._on_revert)
+            gs.reset_defaults_requested.connect(self._on_reset_defaults)
+            gs.family_selected.connect(self._set_preview_family)
+            self._drift_root_stack.addWidget(gs)
+            self._gunsmith_stage = gs
+            self._sync_gunsmith_stage()
+        return self._gunsmith_stage
+
+    def _sync_gunsmith_stage(self) -> None:
+        gs = getattr(self, "_gunsmith_stage", None)
+        if gs is None:
+            return
+        gs.set_config(self._config)
+        cur_p = self._current_profile() if hasattr(self, "_profile_combo") else None
+        gs.set_profile_title(cur_p.name if cur_p else "General")
+        gs.set_family_override(self._family_override)
+        gs.set_simulator_checked(self._sim_btn.isChecked())
+        dirty = self._config != self._saved_config
+        gs.set_dirty_state(
+            dirty,
+            "Cambios sin aplicar" if dirty else "Todo guardado",
+        )
+        gs.set_controller_state(self._last_state, self._active_buttons_label.text())
+
+    def _on_gunsmith_config_changed(self, cfg_obj: object) -> None:
+        if self._syncing_widgets:
+            return
+        self._config = cfg_obj.copy() if isinstance(cfg_obj, AntiDriftConfig) else self._config
+        self._apply_config_to_widgets(self._config)
+
+    def _apply_controller_view_mode(self, mode: str, persist: bool = True) -> None:
+        clean = "3d" if str(mode).lower() == "3d" else "2d"
+        prev_mode = getattr(self, "_active_view_mode", "2d")
+        self._active_view_mode = clean
+
+        if clean == "3d" and not self._is_wheel_ui_active():
+            gs = self._ensure_gunsmith_stage()
+            w3d = self._ensure_3d_widget()
+            w3d.set_gunsmith_mode(True)
+            self._drift_root_stack.setCurrentWidget(gs)
+            self._sync_gunsmith_stage()
+            on_drift = self._main_tabs.currentIndex() == 0 if hasattr(self, "_main_tabs") else True
+            if on_drift:
+                self._apply_controller_panel_visibility(False, animate=self.isVisible())
+            if prev_mode != "3d":
+                gs.begin_intro_veil(1150)
+                w3d.play_b7_intro()
+        else:
+            if hasattr(self, "_drift_root_stack") and hasattr(self, "_classic_drift_widget"):
+                self._drift_root_stack.setCurrentWidget(self._classic_drift_widget)
+            self._ctrl_view_stack.setCurrentWidget(self._controller_widget)
+            if getattr(self, "_controller_3d_widget", None) is not None:
+                self._controller_3d_widget.set_gunsmith_mode(False)
+            on_drift = self._main_tabs.currentIndex() == 0 if hasattr(self, "_main_tabs") else True
+            self._apply_controller_panel_visibility(on_drift, animate=self.isVisible())
+
+        self._update_reader_throttle()
+
+        if hasattr(self, "_view_3d_btn"):
+            self._view_3d_btn.blockSignals(True)
+            self._view_3d_btn.setChecked(clean == "3d")
+            self._view_3d_btn.blockSignals(False)
+        if hasattr(self, "_view_mode_combo"):
+            self._view_mode_combo.blockSignals(True)
+            idx = self._view_mode_combo.findData(clean)
+            if idx >= 0:
+                self._view_mode_combo.setCurrentIndex(idx)
+            self._view_mode_combo.blockSignals(False)
+
+        if persist and self._profile_store.controller_view_mode != clean:
+            self._profile_store.controller_view_mode = clean
+            save_profile_store(self._profile_store)
+
+    def _on_toggle_3d_view(self, checked: bool) -> None:
+        self._apply_controller_view_mode("3d" if checked else "2d", persist=True)
+
+    def _on_view_mode_combo_changed(self, _idx: int) -> None:
+        mode = str(self._view_mode_combo.currentData() or "2d")
+        self._apply_controller_view_mode(mode, persist=True)
+
+    def _on_3d_palette_changed(self, palette: dict[str, str]) -> None:
+        self._profile_store.controller_3d_colors = dict(palette)
+        save_profile_store(self._profile_store)
+
+    def _on_open_3d_colors_dialog(self) -> None:
+        w3d = self._ensure_3d_widget()
+        self._apply_controller_view_mode("3d", persist=True)
+        w3d.open_color_customizer()
+
+    def _on_simulated_preview_state(self, state: ControllerState) -> None:
+        self._update_simple_readout(state)
+        if getattr(self, "_controller_3d_widget", None) is not None:
+            self._controller_3d_widget.set_controller_state(state)
+        if getattr(self, "_gunsmith_stage", None) is not None:
+            self._gunsmith_stage.set_controller_state(state, self._active_buttons_label.text())
 
     # ── Circularity & Wear Test ──
 
@@ -2738,6 +2989,13 @@ class MainWindow(QMainWindow):
         if self._mode_stack.currentIndex() != idx:
             self._mode_stack.setCurrentIndex(idx)
         self._mode_stack.adjustSize()
+        if wheel_active and hasattr(self, "_drift_root_stack"):
+            self._drift_root_stack.setCurrentWidget(self._classic_drift_widget)
+            if hasattr(self, "_main_tabs"):
+                self._left_drawer.set_open(self._main_tabs.currentIndex() == 0, animate=False)
+        elif not wheel_active and getattr(self, "_active_view_mode", "2d") == "3d" and getattr(self, "_gunsmith_stage", None) is not None:
+            self._drift_root_stack.setCurrentWidget(self._gunsmith_stage)
+            self._left_drawer.set_open(False, animate=False)
 
     @staticmethod
     def _set_combo_by_data(combo: QComboBox, value: str) -> None:
@@ -2863,9 +3121,13 @@ class MainWindow(QMainWindow):
             self._config.outer_comp_r,
         )
         self._controller_widget.set_config_preview(self._config)
+        if getattr(self, "_controller_3d_widget", None) is not None:
+            self._controller_3d_widget.set_config_preview(self._config)
         if self._reader is not None:
             self._reader.update_config(self._config)
         self._refresh_dirty_state()
+        if getattr(self, "_gunsmith_stage", None) is not None:
+            self._gunsmith_stage.set_config(self._config)
 
     def _on_dz_mode_selected(self, mode_id: str) -> None:
         if self._syncing_widgets:
@@ -3205,6 +3467,11 @@ class MainWindow(QMainWindow):
             self._dirty_label.setText("Todo guardado")
             self._dirty_label.setStyleSheet("color: #639E7E; font-size: 12px;")
         self._btn_revert.setEnabled(dirty)
+        if getattr(self, "_gunsmith_stage", None) is not None:
+            self._gunsmith_stage.set_dirty_state(
+                dirty,
+                "Cambios sin aplicar" if dirty else "Todo guardado",
+            )
 
     def _on_save_and_apply(self) -> None:
         self._config.virtual_name = sanitize_virtual_name(self._virtual_name_edit.text())
@@ -3315,6 +3582,10 @@ class MainWindow(QMainWindow):
     def _set_preview_family(self, family: str | None) -> None:
         self._family_override = family
         self._controller_widget.set_family_override(family)
+        if getattr(self, "_controller_3d_widget", None) is not None:
+            self._controller_3d_widget.set_family_override(family)
+        if getattr(self, "_gunsmith_stage", None) is not None:
+            self._gunsmith_stage.set_family_override(family)
         self._sync_active_input_mode()
         self._refresh_family_badge()
 
@@ -3332,10 +3603,16 @@ class MainWindow(QMainWindow):
 
     def _on_toggle_simulator(self, enabled: bool) -> None:
         self._controller_widget.set_simulator_enabled(enabled)
+        if getattr(self, "_gunsmith_stage", None) is not None:
+            self._gunsmith_stage.set_simulator_checked(enabled)
         if enabled:
             self._active_buttons_label.setText(
                 "Modo prueba activo: haz clic o arrastra sobre el mando."
             )
+            if getattr(self, "_gunsmith_stage", None) is not None:
+                self._gunsmith_stage.set_controller_state(
+                    self._last_state, self._active_buttons_label.text()
+                )
         else:
             self._on_controller_state(self._last_state)
 
@@ -3395,6 +3672,8 @@ class MainWindow(QMainWindow):
 
         if self._is_preview_active() and not self._sim_btn.isChecked():
             self._controller_widget.set_controller_state(state)
+            if getattr(self, "_controller_3d_widget", None) is not None:
+                self._controller_3d_widget.set_controller_state(state)
             self._update_simple_readout(state)
         if state.physical_stable_id != prev_stable or state.connected_count != prev_count or not self._start_reader:
             if state.is_wheel or state.controller_family == "wheel":
@@ -3505,6 +3784,76 @@ class MainWindow(QMainWindow):
         if self._tray is not None and self._tray.isVisible():
             self._tray.showMessage(title, msg, QSystemTrayIcon.Information, 3500)
 
+    def _start_gui_ctl_server(self) -> None:
+        if self._gui_ctl_thread is not None and self._gui_ctl_thread.is_alive():
+            return
+        self._gui_ctl_stop.clear()
+        self._gui_ctl_thread = threading.Thread(
+            target=self._serve_gui_ctl_socket, name="gui-ctl", daemon=True
+        )
+        self._gui_ctl_thread.start()
+
+    def _stop_gui_ctl_server(self) -> None:
+        self._gui_ctl_stop.set()
+        sock = self._gui_ctl_sock
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        if self._gui_ctl_thread is not None:
+            self._gui_ctl_thread.join(timeout=1.2)
+            self._gui_ctl_thread = None
+
+    def _serve_gui_ctl_socket(self) -> None:
+        GUI_CTL_SOCKET.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            GUI_CTL_SOCKET.unlink(missing_ok=True)
+        except OSError:
+            pass
+        try:
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv.bind(str(GUI_CTL_SOCKET))
+            os.chmod(GUI_CTL_SOCKET, 0o600)
+            srv.listen(4)
+            srv.settimeout(0.4)
+        except OSError:
+            return
+        self._gui_ctl_sock = srv
+        try:
+            while not self._gui_ctl_stop.is_set():
+                try:
+                    conn, _ = srv.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                with conn:
+                    conn.settimeout(1.0)
+                    try:
+                        raw = conn.recv(4096).decode("utf-8", errors="replace").strip()
+                        req = json.loads(raw.splitlines()[0]) if raw else {}
+                        if isinstance(req, dict) and req.get("cmd") == "open_clip":
+                            self._gui_open_clip_signal.emit(
+                                str(req.get("clip_path") or ""),
+                                str(req.get("activation_token") or ""),
+                            )
+                            conn.sendall(b'{"ok":true}\n')
+                        else:
+                            conn.sendall(b'{"ok":false}\n')
+                    except (OSError, ValueError, json.JSONDecodeError):
+                        pass
+        finally:
+            try:
+                srv.close()
+            except OSError:
+                pass
+            self._gui_ctl_sock = None
+            try:
+                GUI_CTL_SOCKET.unlink(missing_ok=True)
+            except OSError:
+                pass
+
     def _on_open_clip_from_notification(
         self, clip_path: str = "", activation_token: str = ""
     ) -> None:
@@ -3523,6 +3872,8 @@ class MainWindow(QMainWindow):
 
     def _on_macro_preview_state(self, state: ControllerState | None) -> None:
         self._controller_widget.set_macro_preview_state(state)
+        if getattr(self, "_controller_3d_widget", None) is not None:
+            self._controller_3d_widget.set_macro_preview_state(state)
         if state is not None:
             self._update_simple_readout(state)
         elif not self._sim_btn.isChecked():
@@ -3620,6 +3971,10 @@ class MainWindow(QMainWindow):
             self._active_buttons_label.setText(
                 "Conecta tu mando por USB o Bluetooth (o activa 'Probar sin mando')."
             )
+        if getattr(self, "_gunsmith_stage", None) is not None:
+            self._gunsmith_stage.set_controller_state(
+                state, self._active_buttons_label.text()
+            )
 
     def _on_toggle_protection(self) -> None:
         action = "stop" if self._service_active else "start"
@@ -3689,16 +4044,33 @@ class MainWindow(QMainWindow):
         self._app_autostart_chk.setChecked(is_app_autostart_enabled())
         self._app_autostart_chk.blockSignals(False)
 
+        if hasattr(self, "_svc_status_labels"):
+            all_st = get_all_services_status()
+            for unit_name, st_lbl in self._svc_status_labels.items():
+                ust = all_st.get(unit_name)
+                if ust is None:
+                    continue
+                if ust.active:
+                    pid_txt = f" · PID {ust.pid}" if ust.pid else ""
+                    st_lbl.setText(f"● Activo ({ust.summary}{pid_txt})")
+                    st_lbl.setStyleSheet("color: #34D399; font-size: 12px; font-weight: 600;")
+                elif ust.state == "not-found":
+                    st_lbl.setText("○ No instalado")
+                    st_lbl.setStyleSheet("color: #64748B; font-size: 12px;")
+                else:
+                    st_lbl.setText(f"○ Inactivo ({ust.summary})")
+                    st_lbl.setStyleSheet("color: #FBBF24; font-size: 12px;")
+
         cur_devs = list_physical_controllers()
         if [d.path for d in cur_devs] != [d.path for d in self._connected_devs_cache]:
             self._refresh_device_selector()
 
-    def _run_svc(self, action: str) -> None:
-        ok, msg = run_service_action(action)
+    def _run_svc(self, action: str, service_name: str = SERVICE_NAME) -> None:
+        ok, msg = run_service_action(action, service_name=service_name)
         self._refresh_service_status()
         self.statusBar().showMessage(msg, 3500)
         if not ok:
-            QMessageBox.warning(self, "Servicio Anti-Drift", msg)
+            QMessageBox.warning(self, f"Servicio ({service_name})", msg)
 
     def _on_toggle_autostart(self, checked: bool) -> None:
         self._run_svc("enable" if checked else "disable")
@@ -3713,7 +4085,10 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Inicio automático", msg)
 
     def _refresh_logs(self) -> None:
-        self._log_view.setPlainText(get_service_logs())
+        unit = SERVICE_NAME
+        if hasattr(self, "_log_svc_combo"):
+            unit = str(self._log_svc_combo.currentData() or SERVICE_NAME)
+        self._log_view.setPlainText(get_service_logs(service_name=unit))
 
     def _refresh_optional_deps_ui(self) -> None:
         if not hasattr(self, "_opt_deps_rows"):

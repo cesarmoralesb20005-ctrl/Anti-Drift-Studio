@@ -1995,6 +1995,7 @@ class MangoHudAndOptionalDepsTests(unittest.TestCase):
             app_json = root / "mh.json"
             mh_dir = root / "MangoHud"
             env_file = root / "env" / "xbox-antidrift-mangohud.conf"
+            sys_dir = root / "systemd" / "user"
 
             save_mangohud_app_config(cfg, app_json)
             loaded = load_mangohud_app_config(app_json)
@@ -2002,11 +2003,12 @@ class MangoHudAndOptionalDepsTests(unittest.TestCase):
             self.assertEqual(len(loaded.window_rules), 2)
             self.assertEqual(loaded.window_rules[0].override_position, "top-right")
 
-            sync_mangohud_system_files(loaded, mh_dir=mh_dir, env_file=env_file)
+            sync_mangohud_system_files(loaded, mh_dir=mh_dir, env_file=env_file, systemd_user_dir=sys_dir)
             main_txt = (mh_dir / "MangoHud.conf").read_text(encoding="utf-8")
             az_txt = (mh_dir / "azimuth.exe.conf").read_text(encoding="utf-8")
             wine_az_txt = (mh_dir / "wine-azimuth.conf").read_text(encoding="utf-8")
             self.assertIn("no_display\n", main_txt)
+            self.assertIn("blacklist=plasmashell,kwin_wayland", main_txt)
             self.assertIn("no_display=0\n", az_txt)
             self.assertIn("no_display=0\n", wine_az_txt)
             self.assertIn("position=top-right\n", az_txt)
@@ -2014,14 +2016,22 @@ class MangoHudAndOptionalDepsTests(unittest.TestCase):
             self.assertFalse((mh_dir / "glxgears.conf").exists())
             self.assertEqual(env_file.read_text(encoding="utf-8"), "MANGOHUD=1\n")
 
+            plasma_dropin = sys_dir / "plasma-plasmashell.service.d" / "90-antidrift-no-mangohud.conf"
+            kwin_dropin = sys_dir / "plasma-kwin_wayland.service.d" / "90-antidrift-no-mangohud.conf"
+            self.assertTrue(plasma_dropin.exists())
+            self.assertTrue(kwin_dropin.exists())
+            self.assertIn("UnsetEnvironment=MANGOHUD MANGOHUD_DLSYM", plasma_dropin.read_text(encoding="utf-8"))
+
             # Removing/disabling a managed rule cleans up all managed .conf aliases
             loaded.window_rules[0].enabled = False
             loaded.session_mode = "off"
-            sync_mangohud_system_files(loaded, mh_dir=mh_dir, env_file=env_file)
+            sync_mangohud_system_files(loaded, mh_dir=mh_dir, env_file=env_file, systemd_user_dir=sys_dir)
             self.assertFalse((mh_dir / "azimuth.exe.conf").exists())
             self.assertFalse((mh_dir / "wine-azimuth.conf").exists())
             self.assertFalse((mh_dir / "wine-azimuth.exe.conf").exists())
             self.assertFalse(env_file.exists())
+            self.assertFalse(plasma_dropin.exists())
+            self.assertFalse(kwin_dropin.exists())
 
             rendered = render_mangohud_conf(apply_mangohud_preset(MangoHudConfig(), "Sim Racing / Debug"))
             self.assertIn("gpu_power", rendered)
@@ -2078,10 +2088,22 @@ class MangoHudAndOptionalDepsTests(unittest.TestCase):
                         hud_loaded=False,
                     )
                 ]
-                with mock.patch("antidrift.mangohud.mh_tab.discover_open_windows", return_value=fake_open):
+                with (
+                    mock.patch("antidrift.mangohud.mh_tab.discover_open_windows", return_value=fake_open),
+                    mock.patch("antidrift.mangohud.mh_backend.subprocess.run"),
+                ):
                     mh_tab.save_and_apply()
                 self.assertTrue((Path(tmp) / "MangoHud" / "azimuth.exe.conf").exists())
                 self.assertTrue((Path(tmp) / "MangoHud" / "wine-azimuth.conf").exists())
+                self.assertTrue(
+                    (
+                        Path(tmp)
+                        / "systemd"
+                        / "user"
+                        / "plasma-plasmashell.service.d"
+                        / "90-antidrift-no-mangohud.conf"
+                    ).exists()
+                )
                 self.assertIn("azimuth.exe", mh_tab._save_status_lbl.text())
                 self.assertIn("sin MangoHud", mh_tab._save_status_lbl.text())
 
@@ -2402,7 +2424,7 @@ class GameSirExtraButtonsTests(unittest.TestCase):
             self.assertEqual(loaded.monitor_pct, 35)
 
             dsp_nr = compute_mic_dsp_params(loaded)
-            self.assertEqual(dsp_nr["hp_freq"], 115.0)
+            self.assertEqual(dsp_nr["hp_freq"], 65.0)
             self.assertEqual(dsp_nr["rnnoise_dry_mix"], 0.0)
             self.assertEqual(dsp_nr["speex_bypass"], 1.0)
             self.assertEqual(dsp_nr["gate_bypass"], 0.0)
@@ -2447,7 +2469,10 @@ class GameSirExtraButtonsTests(unittest.TestCase):
             self.assertIn("mic_speex", conf_nr)
             self.assertIn("mic_obs_gate", conf_nr)
             self.assertIn("mic_bass", conf_nr)
+            self.assertIn('"Freq" = 240.0', conf_nr)
             self.assertIn("mic_treble", conf_nr)
+            if "mic_comp" in conf_nr:
+                self.assertLess(conf_nr.index("mic_comp"), conf_nr.index("mic_bass"))
             self.assertIn("antidrift_mic_monitor_out", conf_nr)
 
             loaded.noise_reduction = False
@@ -2632,6 +2657,302 @@ class GameSirExtraButtonsTests(unittest.TestCase):
                 eq_tab.grab()  # exercises paintEvent on knobs & meter cleanly
                 eq_tab.shutdown()
                 app.processEvents()
+
+    def test_clips_daemon_ipc_and_headless_isolation(self) -> None:
+        """Verify ClipsDaemon IPC protocol and zero PySide6 imports in pure-Python cores."""
+        import socket
+        import subprocess
+        import sys
+        import time
+        from unittest import mock
+        from antidrift.clips.clips_config import ClipsConfig, save_clips_config
+        from antidrift.clips.daemon import ClipsDaemon
+        from antidrift.clips.daemon_client import (
+            is_clips_daemon_reachable,
+            query_daemon_state,
+            send_daemon_command,
+        )
+
+        # 1. Fresh interpreter check: core daemon modules must never import PySide6
+        chk = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import sys; "
+                    "import antidrift.clips.daemon; "
+                    "import antidrift.clips.daemon_client; "
+                    "assert 'PySide6' not in sys.modules, 'PySide6 leaked into daemon!'"
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+            check=False,
+        )
+        self.assertEqual(chk.returncode, 0, msg=chk.stderr or chk.stdout)
+
+        # 2. Isolated daemon IPC + external trigger socket compatibility
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            cfg_path = t / "clips.json"
+            sock_path = t / "daemon.sock"
+            trig_path = t / "trigger.sock"
+            save_clips_config(ClipsConfig(buffer_enabled=False, voice_enabled=False), cfg_path)
+
+            daemon = ClipsDaemon(
+                config_path=cfg_path,
+                socket_path=sock_path,
+                trigger_socket_path=trig_path,
+                gui_socket_path=t / "gui.sock",
+                enable_notifier=False,
+            )
+            with (
+                mock.patch("antidrift.clips.hotkey_core.HeadlessHotkeyRunner._readable_keyboards", return_value=[]),
+                mock.patch("antidrift.clips.hotkey_core.HeadlessHotkeyRunner._run_kde_globalaccel_loop", return_value=False),
+                mock.patch("antidrift.clips.hotkey_core.HeadlessHotkeyRunner._run_x11_loop", return_value=False),
+            ):
+                daemon.start()
+                try:
+                    self.assertTrue(is_clips_daemon_reachable(socket_path=sock_path))
+                    st = query_daemon_state(socket_path=sock_path)
+                    self.assertIsNotNone(st)
+                    assert st is not None
+                    self.assertEqual(st["rec_state"], "stopped")
+                    self.assertFalse(st["buffer_running"])
+
+                    r1 = send_daemon_command("reload_config", socket_path=sock_path)
+                    self.assertEqual(r1, {"ok": True})
+                    r2 = send_daemon_command("set_pad_capture", socket_path=sock_path, capturing=True)
+                    self.assertEqual(r2, {"ok": True})
+
+                    # Exercise legacy plain-text CLI socket trigger (antidrift-save-clip)
+                    deadline = time.monotonic() + 2.0
+                    while not trig_path.exists() and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    self.assertTrue(trig_path.exists())
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as cs:
+                        cs.settimeout(1.5)
+                        cs.connect(str(trig_path))
+                        cs.sendall(b"save 15\n")
+                        self.assertEqual(cs.recv(64), b"ok\n")
+
+                    st2 = query_daemon_state(socket_path=sock_path)
+                    self.assertIsNotNone(st2)
+                    assert st2 is not None
+                    self.assertGreaterEqual(st2["error_seq"], 1)
+                finally:
+                    daemon.stop()
+
+    def test_clips_service_unit_and_multi_service_ui(self) -> None:
+        """Verify antidrift-clips.service unit writer and 4-service UI dashboard."""
+        from PySide6.QtWidgets import QApplication
+        from antidrift.main_window import MainWindow
+        from antidrift.service_ctrl import (
+            CLIPS_SERVICE_NAME,
+            EQ_SERVICE_NAME,
+            MIC_SERVICE_NAME,
+            SERVICE_NAME,
+            STUDIO_SERVICES,
+            ensure_clips_systemd_unit,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            unit_path = ensure_clips_systemd_unit(
+                project_root=Path("/opt/fake-antidrift"),
+                unit_dir=t,
+                python_bin=Path("/opt/fake-antidrift/.venv/bin/python"),
+                daemon_reload=False,
+                enable=False,
+            )
+            self.assertEqual(unit_path.name, CLIPS_SERVICE_NAME)
+            unit_txt = unit_path.read_text(encoding="utf-8")
+            self.assertIn("WorkingDirectory=/opt/fake-antidrift", unit_txt)
+            self.assertIn("-m antidrift.clips.daemon", unit_txt)
+
+            old_xdg = os.environ.get("XDG_CONFIG_HOME")
+            os.environ["XDG_CONFIG_HOME"] = tmp
+            try:
+                _app = QApplication.instance() or QApplication([])
+                win = MainWindow(start_reader=False, enable_tray=False)
+                self.assertEqual(
+                    set(win._svc_status_labels.keys()),
+                    {SERVICE_NAME, EQ_SERVICE_NAME, MIC_SERVICE_NAME, CLIPS_SERVICE_NAME},
+                )
+                self.assertEqual(win._log_svc_combo.count(), len(STUDIO_SERVICES))
+                self.assertFalse(win._clips_tab._remote_mode)
+                # Ensure GUI close leaves clips shutdown cleanly
+                win.close()
+            finally:
+                if old_xdg is None:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = old_xdg
+
+    def test_controller_3d_widget_and_custom_colors(self) -> None:
+        """Verify QtQuick3D Xbox Series visualizer, animations, custom colors & 2D/3D toggle."""
+        from PySide6.QtQuickWidgets import QQuickWidget
+        from PySide6.QtWidgets import QApplication
+        from antidrift.evdev_reader import ControllerState
+        from antidrift.main_window import MainWindow
+        from antidrift.profiles import load_profile_store
+        from antidrift.widgets.controller_3d_widget import (
+            CONTROLLER_3D_PRESETS,
+            CONTROLLER_3D_ZONES,
+            Controller3DWidget,
+            ControllerColorsDialog,
+            merge_3d_palette,
+        )
+
+        Controller3DWidget.ensure_graphics_api()
+        _app = QApplication.instance() or QApplication([])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old_xdg = os.environ.get("XDG_CONFIG_HOME")
+            os.environ["XDG_CONFIG_HOME"] = tmp
+            try:
+                win = MainWindow(start_reader=False, enable_tray=False)
+                # Default starts in 2D without forcing QtQuick3D creation
+                self.assertEqual(win._ctrl_view_stack.currentWidget(), win._controller_widget)
+                self.assertIsNone(win._controller_3d_widget)
+
+                # Switch to 3D Gunsmith mode via header pill: expands across full Arreglar Drift
+                win._view_3d_btn.click()
+                w3d = win._controller_3d_widget
+                gs = win._gunsmith_stage
+                self.assertIsNotNone(w3d)
+                self.assertIsNotNone(gs)
+                assert w3d is not None and gs is not None
+                self.assertEqual(win._drift_root_stack.currentWidget(), gs)
+                self.assertFalse(win._left_drawer._target_visible)
+                self.assertEqual(w3d.parentWidget(), gs)
+                self.assertEqual(w3d._quick.status(), QQuickWidget.Status.Ready, w3d._quick.errors())
+                self.assertEqual(win._view_mode_combo.currentData(), "3d")
+                self.assertTrue(bool(w3d._quick.rootObject().property("gunsmithMode")))
+
+                # Drive live ControllerState into 3D QML scene & Gunsmith HUD
+                st = ControllerState(
+                    mode="direct",
+                    raw_lx=24000,
+                    raw_ly=-16000,
+                    raw_rx=-18000,
+                    raw_ry=12000,
+                    raw_lt=700,
+                    raw_rt=950,
+                    hat_x=1,
+                    hat_y=-1,
+                    buttons={
+                        "A": True,
+                        "B": True,
+                        "LB": True,
+                        "GUIDE": True,
+                    },
+                    extra_buttons={167: True},
+                )
+                win._on_controller_state(st)
+                root = w3d._quick.rootObject()
+                self.assertIsNotNone(root)
+                self.assertTrue(bool(root.property("btnA")))
+                self.assertTrue(bool(root.property("btnB")))
+                self.assertTrue(bool(root.property("btnLB")))
+                self.assertTrue(bool(root.property("btnGuide")))
+                self.assertTrue(bool(root.property("btnShare")))
+                self.assertTrue(bool(root.property("dpadUp")))
+                self.assertTrue(bool(root.property("dpadRight")))
+                self.assertGreater(float(root.property("lx")), 0.5)
+                self.assertLess(float(root.property("ly")), -0.3)
+                self.assertGreater(float(root.property("rt")), 0.8)
+
+                # Verify smooth 1..100% physical trigger animation even when hair_trigger=True
+                w3d.set_config_preview(AntiDriftConfig(hair_trigger=True, lt_max=0.62))
+                w3d.set_controller_state(
+                    ControllerState(
+                        mode="virtual",
+                        physical_path="/dev/input/event99",
+                        raw_lt=100,
+                        lt=1023,
+                        raw_rt=512,
+                        rt=1023,
+                    )
+                )
+                self.assertAlmostEqual(float(root.property("lt")), 100.0 / 1023.0, places=3)
+                self.assertAlmostEqual(float(root.property("rt")), 512.0 / 1023.0, places=3)
+
+                # Switch 3D families cleanly (PlayStation DualSense & Switch Joy-Con pair)
+                win._set_preview_family("playstation")
+                self.assertEqual(w3d.active_family(), "playstation")
+                self.assertEqual(str(root.property("controllerFamily")), "playstation")
+                win._set_preview_family("joycon")
+                self.assertEqual(w3d.active_family(), "joycon")
+                self.assertEqual(str(root.property("controllerFamily")), "joycon")
+                win._set_preview_family(None)
+
+                # Test camera presets & full component color customization + persistence
+                for preset_cam in ("triggers", "rear", "iso", "front"):
+                    w3d.set_camera_preset(preset_cam)
+
+                dlg = ControllerColorsDialog(w3d._palette, win)
+                self.assertEqual(set(dlg._swatch_btns.keys()), {k for k, _ in CONTROLLER_3D_ZONES})
+                dlg._apply_preset("Shock Blue")
+                custom = merge_3d_palette(dlg.palette)
+                custom["battery_cover"] = "#10B981"
+                w3d.set_palette(custom, emit_signal=True)
+
+                reloaded = load_profile_store()
+                self.assertEqual(reloaded.controller_view_mode, "3d")
+                self.assertEqual(reloaded.controller_3d_colors["shell_front"], CONTROLLER_3D_PRESETS["Shock Blue"]["shell_front"])
+                self.assertEqual(reloaded.controller_3d_colors["battery_cover"], "#10B981")
+
+                # Verify Gunsmith attachment slots & bidirectional calibration config sync
+                gs.select_slot("stick_l")
+                self.assertEqual(gs._selected_slot, "stick_l")
+                self.assertEqual(str(root.property("selectedSlot")), "stick_l")
+                gs._stick_ui["L"]["dz_s"].setValue(18)
+                self.assertAlmostEqual(win._config.dz_l, 0.18, places=2)
+                self.assertEqual(win._ls_controls.dz_slider.value(), 18)
+                self.assertAlmostEqual(float(root.property("dzL")), 0.18, places=2)
+                gs._stick_ui["L"]["plot"].center_changed.emit(1200, -900)
+                self.assertEqual(win._config.center_lx, 1200)
+                self.assertEqual(win._config.center_ly, -900)
+
+                gs.select_slot("trigger_r")
+                self.assertEqual(gs._selected_slot, "trigger_r")
+                gs._trig_ui["RT"]["max_s"].setValue(72)
+                self.assertAlmostEqual(win._config.rt_max, 0.72, places=2)
+
+                # Verify 3D Edge Test Hologram sweep & Anti-Slowturn apply
+                gs.set_edge_test_active(True)
+                self.assertTrue(bool(root.property("edgeTestActive")))
+                for step in range(36):
+                    ang = (step / 36.0) * (2.0 * math.pi)
+                    win._on_controller_state(
+                        ControllerState(
+                            mode="passthrough",
+                            controller_family="xbox",
+                            raw_lx=round(math.cos(ang) * 0.86 * 32767),
+                            raw_ly=round(math.sin(ang) * 0.86 * 32767),
+                            raw_rx=round(math.cos(ang) * 0.99 * 32767),
+                            raw_ry=round(math.sin(ang) * 0.99 * 32767),
+                        )
+                    )
+                gs._apply_edge_test_comp()
+                self.assertFalse(bool(root.property("edgeTestActive")))
+                self.assertGreaterEqual(win._config.outer_comp_l, 0.10)
+
+                # Switch back to 2D cleanly via Settings combo -> restores classic drawer
+                win._view_mode_combo.setCurrentIndex(0)
+                self.assertEqual(win._drift_root_stack.currentWidget(), win._classic_drift_widget)
+                self.assertTrue(win._left_drawer._target_visible)
+                self.assertEqual(win._ctrl_view_stack.currentWidget(), win._controller_widget)
+                self.assertFalse(win._view_3d_btn.isChecked())
+                self.assertEqual(load_profile_store().controller_view_mode, "2d")
+                win.close()
+            finally:
+                if old_xdg is None:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = old_xdg
 
 
 if __name__ == "__main__":

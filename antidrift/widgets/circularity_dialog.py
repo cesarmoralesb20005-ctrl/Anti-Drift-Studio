@@ -20,10 +20,37 @@ from ..config import normalize_axis
 from ..evdev_reader import ControllerState
 
 
+CIRCULARITY_SECTORS = 36
+
+
+def record_circularity_sample(sectors: list[float], nx: float, ny: float) -> None:
+    """Update peak radial reach across 36 angular bins for normalized stick coords."""
+    r = math.hypot(nx, ny)
+    if r < 0.45:
+        return
+    ang = math.atan2(ny, nx)
+    if ang < 0.0:
+        ang += 2.0 * math.pi
+    idx = int((ang / (2.0 * math.pi)) * CIRCULARITY_SECTORS) % CIRCULARITY_SECTORS
+    if r > sectors[idx]:
+        sectors[idx] = min(1.35, r)
+
+
+def compute_circularity_metrics(sectors: list[float]) -> tuple[int, float, float, float]:
+    """Return (covered_sectors, avg_error_pct, min_reach_pct, suggested_outer_comp)."""
+    filled = [r for r in sectors if r > 0.0]
+    if len(filled) < 8:
+        return len(filled), 0.0, 0.0, 0.0
+    avg_err = sum(abs(r - 1.0) for r in filled) / len(filled) * 100.0
+    min_reach = min(filled)
+    suggested = max(0.0, min(0.25, round(1.0 - min_reach + 0.01, 2))) if min_reach < 0.97 else 0.0
+    return len(filled), avg_err, min_reach * 100.0, suggested
+
+
 class _CircularityCanvas(QWidget):
     """Polar sweep visualizer recording 36 angular sectors around outer travel."""
 
-    SECTORS = 36
+    SECTORS = CIRCULARITY_SECTORS
 
     def __init__(self, title: str, parent=None) -> None:
         super().__init__(parent)
@@ -40,26 +67,12 @@ class _CircularityCanvas(QWidget):
     def push_normalized(self, nx: float, ny: float) -> None:
         self._cur_x = nx
         self._cur_y = ny
-        r = math.hypot(nx, ny)
-        if r >= 0.45:
-            ang = math.atan2(ny, nx)
-            if ang < 0:
-                ang += 2.0 * math.pi
-            idx = int((ang / (2.0 * math.pi)) * self.SECTORS) % self.SECTORS
-            if r > self._sectors[idx]:
-                self._sectors[idx] = min(1.35, r)
+        record_circularity_sample(self._sectors, nx, ny)
         self.update()
 
     def metrics(self) -> tuple[int, float, float, float]:
         """Return (covered_sectors, avg_error_pct, min_reach_pct, suggested_outer_comp)."""
-        filled = [r for r in self._sectors if r > 0.0]
-        if len(filled) < 8:
-            return len(filled), 0.0, 0.0, 0.0
-        avg_err = sum(abs(r - 1.0) for r in filled) / len(filled) * 100.0
-        min_reach = min(filled)
-        # Suggest outer compensation only if real outer reach falls under 97%
-        suggested = max(0.0, min(0.25, round(1.0 - min_reach + 0.01, 2))) if min_reach < 0.97 else 0.0
-        return len(filled), avg_err, min_reach * 100.0, suggested
+        return compute_circularity_metrics(self._sectors)
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)

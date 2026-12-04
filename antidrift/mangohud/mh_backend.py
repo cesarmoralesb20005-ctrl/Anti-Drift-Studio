@@ -23,6 +23,30 @@ from .mh_config import (
 
 ENV_MANGOHUD_PATH = Path.home() / ".config" / "environment.d" / "xbox-antidrift-mangohud.conf"
 _MANAGED_INDEX_NAME = ".antidrift-managed.json"
+_DROPIN_FILENAME = "90-antidrift-no-mangohud.conf"
+_DROPIN_CONTENT = (
+    "# Protege servicios del escritorio KDE/Plasma para evitar que MANGOHUD=1 cargue libMangoHud\n"
+    "[Service]\n"
+    "UnsetEnvironment=MANGOHUD MANGOHUD_DLSYM\n"
+)
+PROTECTED_DESKTOP_SERVICES = (
+    "plasma-plasmashell.service",
+    "plasma-kwin_wayland.service",
+    "plasma-kwin_x11.service",
+    "plasma-kded6.service",
+    "plasma-krunner.service",
+    "plasma-ksmserver.service",
+    "plasma-ksplash.service",
+    "plasma-kscreen.service",
+    "plasma-kscreen-osd.service",
+    "plasma-ksystemstats.service",
+    "plasma-powerdevil.service",
+    "plasma-polkit-agent.service",
+    "plasma-baloorunner.service",
+    "plasma-xdg-desktop-portal-kde.service",
+    "xdg-desktop-portal.service",
+    "xdg-desktop-portal-gtk.service",
+)
 
 _IGNORED_PROCESSES = {
     "wineserver",
@@ -81,6 +105,35 @@ def _env_mangohud_path() -> Path:
     if cfg_root:
         return Path(cfg_root) / "environment.d" / "xbox-antidrift-mangohud.conf"
     return ENV_MANGOHUD_PATH
+
+
+def _systemd_user_dir(systemd_user_dir: Path | None = None) -> Path:
+    """Return user systemd configuration directory honoring XDG_CONFIG_HOME."""
+    if systemd_user_dir is not None:
+        return systemd_user_dir
+    cfg_root = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(cfg_root) if cfg_root else (Path.home() / ".config")
+    return base / "systemd" / "user"
+
+
+def _sync_desktop_service_dropins(want_global_env: bool, systemd_user_dir: Path) -> list[Path]:
+    """Ensure Plasma/KDE desktop user units never inherit global MANGOHUD=1."""
+    written: list[Path] = []
+    for svc in PROTECTED_DESKTOP_SERVICES:
+        dropin_dir = systemd_user_dir / f"{svc}.d"
+        dropin_file = dropin_dir / _DROPIN_FILENAME
+        if want_global_env:
+            dropin_dir.mkdir(parents=True, exist_ok=True)
+            dropin_file.write_text(_DROPIN_CONTENT, encoding="utf-8")
+            written.append(dropin_file)
+        else:
+            dropin_file.unlink(missing_ok=True)
+            if dropin_dir.is_dir():
+                try:
+                    dropin_dir.rmdir()
+                except OSError:
+                    pass
+    return written
 
 
 def mangohud_version() -> str:
@@ -492,6 +545,7 @@ def sync_mangohud_system_files(
     cfg: MangoHudConfig,
     mh_dir: Path | None = None,
     env_file: Path | None = None,
+    systemd_user_dir: Path | None = None,
 ) -> list[Path]:
     """Write MangoHud.conf, per-window <app>.conf files, and session MANGOHUD env."""
     clean = cfg.clamped()
@@ -544,16 +598,16 @@ def sync_mangohud_system_files(
     elif epath.exists():
         epath.unlink(missing_ok=True)
 
+    # Protect KDE/Plasma desktop services from loading MangoHud via global session env
+    if systemd_user_dir is not None or (mh_dir is None and env_file is None):
+        _sync_desktop_service_dropins(want_global_env, _systemd_user_dir(systemd_user_dir))
+
     # Live session systemd --user + D-Bus activation environment & running MangoHud hot-reload
-    if mh_dir is None:
-        if shutil.which("systemctl"):
+    if mh_dir is None and env_file is None and systemd_user_dir is None:
+        has_systemctl = bool(shutil.which("systemctl"))
+        if has_systemctl:
             try:
-                cmd = (
-                    ["systemctl", "--user", "set-environment", "MANGOHUD=1"]
-                    if want_global_env
-                    else ["systemctl", "--user", "unset-environment", "MANGOHUD"]
-                )
-                subprocess.run(cmd, capture_output=True, timeout=2.0, check=False)
+                subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True, timeout=3.0, check=False)
             except OSError:
                 pass
         if shutil.which("dbus-update-activation-environment"):
@@ -565,6 +619,16 @@ def sync_mangohud_system_files(
                     timeout=2.0,
                     check=False,
                 )
+            except OSError:
+                pass
+        if has_systemctl:
+            try:
+                cmd = (
+                    ["systemctl", "--user", "set-environment", "MANGOHUD=1"]
+                    if want_global_env
+                    else ["systemctl", "--user", "unset-environment", "MANGOHUD"]
+                )
+                subprocess.run(cmd, capture_output=True, timeout=2.0, check=False)
             except OSError:
                 pass
 

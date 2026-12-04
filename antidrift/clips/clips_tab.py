@@ -46,6 +46,16 @@ from .clips_config import (
     normalize_controller_shortcut,
     save_clips_config,
 )
+from ..service_ctrl import (
+    CLIPS_SERVICE_NAME,
+    ensure_and_start_clips_service,
+    run_service_action,
+)
+from .daemon_client import (
+    is_clips_daemon_reachable,
+    query_daemon_state,
+    send_daemon_command,
+)
 from .hotkey_listener import GlobalHotkeyThread
 from .recorder import (
     ClipRecorderController,
@@ -96,6 +106,17 @@ class ClipsTabWidget(QWidget):
         self._pad_combo_was_down = False
         self._dl_thread: ModelDownloadThread | None = None
         self._log_tail: list[str] = []
+        self._start_background = bool(start_background)
+        self._remote_mode = False
+        self._daemon_buffer_running = False
+        self._daemon_pad_active = False
+        self._daemon_log_seq = 0
+        self._daemon_clip_seq = -1
+        self._daemon_error_seq = -1
+        self._daemon_dl_state = "idle"
+        self._daemon_poll_timer = QTimer(self)
+        self._daemon_poll_timer.setInterval(300)
+        self._daemon_poll_timer.timeout.connect(self._poll_daemon_state)
 
         self._recorder = ClipRecorderController(self._config, self)
         self._recorder.status_changed.connect(self._on_recorder_status)
@@ -105,7 +126,14 @@ class ClipsTabWidget(QWidget):
 
         self._voice_thread: VoiceTriggerThread | None = None
         self._hotkey_thread: GlobalHotkeyThread | None = None
-        if start_background:
+
+        use_remote = (
+            start_background and os.environ.get("QT_QPA_PLATFORM") != "offscreen"
+        )
+        if use_remote:
+            self._remote_mode = self._connect_or_start_daemon()
+
+        if start_background and not self._remote_mode:
             self._hotkey_thread = GlobalHotkeyThread(self._config.hotkey_combo, self)
             self._hotkey_thread.hotkey_triggered.connect(self._on_external_trigger)
             self._hotkey_thread.backend_status.connect(self._on_hotkey_status)
@@ -119,15 +147,107 @@ class ClipsTabWidget(QWidget):
         self._refresh_install_hints()
 
         if start_background:
-            if self._config.buffer_enabled:
-                QTimer.singleShot(450, self._recorder.start_buffer)
-            if self._config.voice_enabled:
-                QTimer.singleShot(650, self._start_voice_listener)
+            if self._remote_mode:
+                self._poll_daemon_state()
+                self._daemon_poll_timer.start()
+            else:
+                if self._config.buffer_enabled:
+                    QTimer.singleShot(450, self._recorder.start_buffer)
+                if self._config.voice_enabled:
+                    QTimer.singleShot(650, self._start_voice_listener)
+
+    def _connect_or_start_daemon(self) -> bool:
+        """Connect to running antidrift-clips.service or start it if systemd --user works."""
+        if is_clips_daemon_reachable():
+            return True
+        ok, _msg = ensure_and_start_clips_service()
+        if not ok:
+            return False
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            if is_clips_daemon_reachable(timeout=0.25):
+                return True
+            time.sleep(0.1)
+        return False
+
+    def _is_recorder_active(self) -> bool:
+        if self._remote_mode:
+            return self._daemon_buffer_running
+        return self._recorder.is_running()
+
+    def _poll_daemon_state(self) -> None:
+        if not self._remote_mode:
+            return
+        st = query_daemon_state(log_since=self._daemon_log_seq)
+        if st is None:
+            return
+        self._daemon_buffer_running = bool(st.get("buffer_running", False))
+        self._daemon_pad_active = bool(st.get("pad_active", False))
+
+        self._on_recorder_status(
+            str(st.get("rec_state", "stopped")),
+            str(st.get("rec_msg", "Grabación detenida")),
+        )
+        hk = str(st.get("hk_status", "")).strip()
+        if hk:
+            self._hk_status_lbl.setText(hk)
+
+        v_state = str(st.get("voice_state", "stopped"))
+        v_msg = str(st.get("voice_msg", ""))
+        last_heard = str(st.get("last_heard", "")).strip()
+        if v_state == "listening" and last_heard:
+            self._voice_status_lbl.setText(f"{v_msg} · Último oído: «{last_heard}»")
+        elif v_msg:
+            self._voice_status_lbl.setText(v_msg)
+        self._mic_vu.setValue(int(st.get("mic_level", 0) or 0))
+        if v_state == "missing_model":
+            self._btn_dl_model.setVisible(True)
+        elif st.get("model_present"):
+            self._btn_dl_model.setVisible(False)
+
+        dl_state = str(st.get("dl_state", "idle"))
+        if dl_state == "downloading":
+            self._btn_dl_model.setEnabled(False)
+            self._voice_status_lbl.setText(str(st.get("dl_msg", "Descargando...")))
+        elif self._daemon_dl_state == "downloading" and dl_state in ("done", "error"):
+            self._btn_dl_model.setEnabled(True)
+            if dl_state == "done":
+                self._btn_dl_model.setVisible(False)
+            self._voice_status_lbl.setText(str(st.get("dl_msg", "")))
+        self._daemon_dl_state = dl_state
+
+        new_log_seq = int(st.get("log_seq", 0) or 0)
+        if new_log_seq > self._daemon_log_seq:
+            for line in st.get("log_tail") or []:
+                self._on_recorder_log(str(line))
+            self._daemon_log_seq = new_log_seq
+
+        clip_seq = int(st.get("clip_seq", 0) or 0)
+        if self._daemon_clip_seq < 0:
+            self._daemon_clip_seq = clip_seq
+        elif clip_seq > self._daemon_clip_seq:
+            self._daemon_clip_seq = clip_seq
+            saved_path = str(st.get("last_clip_path", ""))
+            if saved_path:
+                self._set_feedback(f"✓ Clip guardado: {Path(saved_path).name}", "ok")
+                self._refresh_clips_gallery(select_path=saved_path)
+
+        error_seq = int(st.get("error_seq", 0) or 0)
+        if self._daemon_error_seq < 0:
+            self._daemon_error_seq = error_seq
+        elif error_seq > self._daemon_error_seq:
+            self._daemon_error_seq = error_seq
+            err_msg = str(st.get("last_error", ""))
+            if err_msg:
+                self._set_feedback(err_msg, "warn")
 
     def shutdown(self) -> None:
-        """Stop background recording, voice recognition, and hotkey listener cleanly."""
+        """Stop GUI player and timers; keep background clips daemon alive when remote."""
+        self._daemon_poll_timer.stop()
         if hasattr(self, "_player"):
             self._player.stop()
+        if self._remote_mode:
+            return
         if self._voice_thread is not None:
             self._voice_thread.stop()
             self._voice_thread = None
@@ -163,13 +283,20 @@ class ClipsTabWidget(QWidget):
                     self._syncing = False
                 self._config.controller_shortcut = combo
                 save_clips_config(self._config)
+                if self._remote_mode:
+                    send_daemon_command("set_pad_capture", capturing=False)
+                    send_daemon_command("reload_config", restart_buffer=False)
                 self._pad_combo_was_down = False
                 self._hk_status_lbl.setText(
                     f"Atajo de mando guardado: {format_controller_shortcut_label(combo)}"
                 )
             return
 
-        if not self._recorder.is_running():
+        if not self._is_recorder_active():
+            self._pad_combo_was_down = False
+            return
+
+        if self._remote_mode and self._daemon_pad_active:
             self._pad_combo_was_down = False
             return
 
@@ -217,6 +344,15 @@ class ClipsTabWidget(QWidget):
         self._rec_badge.setObjectName("PillOff")
         r1.addWidget(self._rec_badge)
         r1.addStretch(1)
+
+        self._btn_restart_service = QPushButton("↻ Servicio")
+        self._btn_restart_service.setObjectName("MiniPill")
+        self._btn_restart_service.setToolTip(
+            "Reinicia solo el servicio en segundo plano de Clips, Atajos y Voz (sin tocar mando ni audio)"
+        )
+        self._btn_restart_service.clicked.connect(self._on_restart_clips_service)
+        self._btn_restart_service.setVisible(self._remote_mode)
+        r1.addWidget(self._btn_restart_service)
 
         self._btn_pick_screen = QPushButton("Elegir pantalla...")
         self._btn_pick_screen.setObjectName("MiniPill")
@@ -641,19 +777,41 @@ class ClipsTabWidget(QWidget):
         )
         self._rec_status_lbl.setText(text)
 
+    def _on_restart_clips_service(self) -> None:
+        self._set_feedback("Reiniciando servicio de Clips y Voz...", "warn")
+        ok, msg = run_service_action("restart", CLIPS_SERVICE_NAME)
+        if ok:
+            self._daemon_log_seq = 0
+            QTimer.singleShot(500, self._poll_daemon_state)
+            self._set_feedback("Servicio de Clips reiniciado correctamente.", "ok")
+        else:
+            self._set_feedback(msg, "err")
+
     def _save_and_sync_recorder(self, restart_buffer: bool = False) -> None:
         save_clips_config(self._config)
+        if self._remote_mode:
+            send_daemon_command("reload_config", restart_buffer=restart_buffer)
+            return
         self._recorder.update_config(self._config, restart_if_running=restart_buffer)
 
     def _on_toggle_buffer(self) -> None:
-        if self._recorder.is_running():
+        if self._is_recorder_active():
             self._config.buffer_enabled = False
-            self._save_and_sync_recorder(False)
-            self._recorder.stop_buffer(wait=False)
+            save_clips_config(self._config)
+            if self._remote_mode:
+                send_daemon_command("reload_config", restart_buffer=False)
+                send_daemon_command("stop_buffer")
+            else:
+                self._recorder.update_config(self._config, restart_if_running=False)
+                self._recorder.stop_buffer(wait=False)
         else:
             self._config.buffer_enabled = True
-            self._save_and_sync_recorder(False)
-            self._recorder.start_buffer()
+            save_clips_config(self._config)
+            if self._remote_mode:
+                send_daemon_command("start_buffer")
+            else:
+                self._recorder.update_config(self._config, restart_if_running=False)
+                self._recorder.start_buffer()
 
     def _on_pick_screen(self) -> None:
         if is_wayland_session():
@@ -664,12 +822,15 @@ class ClipsTabWidget(QWidget):
                 self._select_combo_data(self._target_combo, "portal")
                 self._syncing = False
             save_clips_config(self._config)
-            self._recorder.update_config(self._config, restart_if_running=False)
             self._set_feedback(
                 "Abriendo selector del sistema para elegir pantalla, ventana o juego...",
                 "warn",
             )
-            self._recorder.reset_portal_session(start_after=True)
+            if self._remote_mode:
+                send_daemon_command("reset_portal", start_after=True)
+            else:
+                self._recorder.update_config(self._config, restart_if_running=False)
+                self._recorder.reset_portal_session(start_after=True)
             return
 
         # X11 (KDE X11, GNOME X11, XFCE, etc.): show direct monitor/window picker
@@ -712,11 +873,17 @@ class ClipsTabWidget(QWidget):
         self._select_combo_data(self._target_combo, chosen_val)
         self._syncing = False
         save_clips_config(self._config)
-        self._recorder.update_config(
-            self._config, restart_if_running=self._recorder.is_running()
-        )
-        if not self._recorder.is_running():
-            self._recorder.start_buffer()
+        if self._remote_mode:
+            was_running = self._daemon_buffer_running
+            send_daemon_command("reload_config", restart_buffer=was_running)
+            if not was_running:
+                send_daemon_command("start_buffer")
+        else:
+            self._recorder.update_config(
+                self._config, restart_if_running=self._recorder.is_running()
+            )
+            if not self._recorder.is_running():
+                self._recorder.start_buffer()
         self._set_feedback(f"Grabando objetivo X11: {chosen_lbl}", "ok")
 
     def _trigger_save_clip(self, source: str, override_sec: int | None = None) -> None:
@@ -725,7 +892,7 @@ class ClipsTabWidget(QWidget):
             return
         self._last_save_fire = now
 
-        if not self._recorder.is_running():
+        if not self._is_recorder_active():
             msg = "Primero pulsa 'Activar Replay' arriba para grabar en RAM."
             self._set_feedback(msg, "warn")
             self.clip_notification.emit("Replay apagado", msg, "")
@@ -733,7 +900,10 @@ class ClipsTabWidget(QWidget):
 
         sec_txt = f"{override_sec or self._config.replay_seconds} s"
         self._set_feedback(f"Guardando clip ({sec_txt}) por {source}...", "muted")
-        self._recorder.save_replay(override_sec)
+        if self._remote_mode:
+            send_daemon_command("save_clip", source=source, seconds=override_sec)
+        else:
+            self._recorder.save_replay(override_sec)
 
     def _on_recorder_log(self, line: str) -> None:
         compact = line if len(line) <= 72 else line[:69] + "..."
@@ -785,6 +955,8 @@ class ClipsTabWidget(QWidget):
             return
         self._config.sound_feedback = checked
         save_clips_config(self._config)
+        if self._remote_mode:
+            send_daemon_command("reload_config", restart_buffer=False)
 
     def _on_clip_save_failed(self, err: str) -> None:
         self._set_feedback(err, "warn")
@@ -878,6 +1050,11 @@ class ClipsTabWidget(QWidget):
             self._config.voice_phrase = pending_phrase
         self._config.voice_enabled = checked
         save_clips_config(self._config)
+        if self._remote_mode:
+            send_daemon_command("reload_config", restart_buffer=False)
+            if not checked:
+                self._voice_status_lbl.setText("Voz desactivada")
+            return
         if checked:
             self._start_voice_listener()
         else:
@@ -889,6 +1066,9 @@ class ClipsTabWidget(QWidget):
             return
         self._config.voice_mic_source = str(self._voice_mic_combo.currentData() or "")
         save_clips_config(self._config)
+        if self._remote_mode:
+            send_daemon_command("reload_config", restart_buffer=False)
+            return
         if self._config.voice_enabled:
             self._start_voice_listener()
 
@@ -897,6 +1077,13 @@ class ClipsTabWidget(QWidget):
         self._phrase_edit.setText(phrase)
         self._config.voice_phrase = phrase
         save_clips_config(self._config)
+        if self._remote_mode:
+            send_daemon_command("reload_config", restart_buffer=False)
+            if self._config.voice_enabled:
+                self._voice_status_lbl.setText(f"Escuchando «{phrase}»")
+            else:
+                self._validate_phrase_ui()
+            return
         if self._voice_thread is not None:
             self._voice_thread.set_phrase(phrase)
             self._voice_status_lbl.setText(f"Escuchando «{phrase}»")
@@ -909,6 +1096,10 @@ class ClipsTabWidget(QWidget):
             self._btn_dl_model.setVisible(True)
 
     def _on_download_model(self) -> None:
+        if self._remote_mode:
+            self._btn_dl_model.setEnabled(False)
+            send_daemon_command("download_model")
+            return
         if self._dl_thread is not None:
             return
         self._btn_dl_model.setEnabled(False)
@@ -957,7 +1148,9 @@ class ClipsTabWidget(QWidget):
         self._hk_status_lbl.setText(
             f"Atajo global actualizado: {txt} (funciona dentro de juegos)"
         )
-        if self._hotkey_thread is not None:
+        if self._remote_mode:
+            send_daemon_command("reload_config", restart_buffer=False)
+        elif self._hotkey_thread is not None:
             self._hotkey_thread.set_combo(txt)
 
     def _on_bind_portal_shortcut(self) -> None:
@@ -966,7 +1159,12 @@ class ClipsTabWidget(QWidget):
                 f"En X11 el atajo global ({self._config.hotkey_combo}) ya funciona automáticamente dentro de juegos."
             )
             return
-        if self._hotkey_thread is not None:
+        if self._remote_mode:
+            send_daemon_command("bind_portal")
+            self._hk_status_lbl.setText(
+                f"Sincronizando atajo global ({self._config.hotkey_combo}) con el sistema..."
+            )
+        elif self._hotkey_thread is not None:
             self._hotkey_thread.request_portal_bind()
             self._hk_status_lbl.setText(
                 f"Sincronizando atajo global ({self._config.hotkey_combo}) con el sistema..."
@@ -988,6 +1186,8 @@ class ClipsTabWidget(QWidget):
             return
         self._capturing_pad = checked
         self._pad_capture_peak.clear()
+        if self._remote_mode:
+            send_daemon_command("set_pad_capture", capturing=checked)
         if checked:
             self._btn_capture_pad.setText("Pulsa...")
             self._hk_status_lbl.setText(
@@ -1006,6 +1206,8 @@ class ClipsTabWidget(QWidget):
             str(self._pad_sc_combo.currentData() or "none")
         )
         save_clips_config(self._config)
+        if self._remote_mode:
+            send_daemon_command("reload_config", restart_buffer=False)
 
     def _on_external_trigger(self, source: str, secs: int) -> None:
         self._trigger_save_clip(source, secs if secs > 0 else None)

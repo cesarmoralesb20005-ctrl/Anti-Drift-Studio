@@ -12,6 +12,15 @@ from pathlib import Path
 from .config import ENV_CONFIG_PATH
 
 SERVICE_NAME = "xbox-antidrift.service"
+EQ_SERVICE_NAME = "antidrift-eq.service"
+MIC_SERVICE_NAME = "antidrift-mic.service"
+CLIPS_SERVICE_NAME = "antidrift-clips.service"
+STUDIO_SERVICES: tuple[tuple[str, str], ...] = (
+    (SERVICE_NAME, "Mando Anti-Drift"),
+    (EQ_SERVICE_NAME, "Audio EQ / Surround"),
+    (MIC_SERVICE_NAME, "Micrófono V8S"),
+    (CLIPS_SERVICE_NAME, "Clips, Atajos y Voz"),
+)
 APP_AUTOSTART_DESKTOP_NAME = "xbox-antidrift-gui.desktop"
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -247,7 +256,7 @@ def set_app_autostart(
         "Name=Anti-Drift Studio\n"
         "Comment=Calibración universal, macros, baja latencia y clips por voz\n"
         f"Exec={exec_cmd}\n"
-        "Icon=input-gaming\n"
+        "Icon=antidrift-studio\n"
         "Terminal=false\n"
         "Categories=Utility;Game;Settings;\n"
         "X-GNOME-Autostart-enabled=true\n"
@@ -258,3 +267,97 @@ def set_app_autostart(
         return True, "Anti-Drift Studio se abrirá automáticamente al encender el PC."
     except OSError as exc:
         return False, f"No se pudo guardar el inicio automático: {exc}"
+
+
+def get_systemd_user_dir() -> Path:
+    """Return user systemd unit directory (`~/.config/systemd/user`)."""
+    xdg_cfg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg_cfg) if xdg_cfg else (Path.home() / ".config")
+    return base / "systemd" / "user"
+
+
+def import_gui_session_env_to_systemd() -> None:
+    """Import active Wayland/X11/DBus display env vars into systemd --user if present."""
+    keys = [
+        k
+        for k in (
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "XDG_SESSION_TYPE",
+            "XDG_CURRENT_DESKTOP",
+            "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS",
+        )
+        if os.environ.get(k)
+    ]
+    if keys:
+        _run_cmd(["systemctl", "--user", "import-environment", *keys], timeout=3.0)
+
+
+def build_clips_service_unit(
+    project_root: Path | None = None,
+    python_bin: Path | None = None,
+) -> str:
+    """Return systemd --user unit text for antidrift-clips.service."""
+    root = project_root or PROJECT_ROOT
+    if python_bin is None:
+        venv_py = root / ".venv" / "bin" / "python"
+        python_bin = venv_py if venv_py.exists() else Path(sys.executable)
+    return (
+        "[Unit]\n"
+        "Description=Anti-Drift Studio Clips, Hotkeys & Voice Daemon\n"
+        "After=graphical-session.target pipewire.service pipewire-pulse.service\n"
+        "PartOf=graphical-session.target\n"
+        "\n"
+        "[Service]\n"
+        "Type=simple\n"
+        f"WorkingDirectory={root}\n"
+        f"ExecStart={shlex.quote(str(python_bin))} -m antidrift.clips.daemon\n"
+        "Restart=on-failure\n"
+        "RestartSec=2\n"
+        "\n"
+        "[Install]\n"
+        "WantedBy=graphical-session.target default.target\n"
+    )
+
+
+def ensure_clips_systemd_unit(
+    project_root: Path | None = None,
+    unit_dir: Path | None = None,
+    python_bin: Path | None = None,
+    daemon_reload: bool = True,
+    enable: bool = True,
+) -> Path:
+    """Write antidrift-clips.service unit file and optionally reload/enable systemd --user."""
+    target_dir = unit_dir or get_systemd_user_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    unit_path = target_dir / CLIPS_SERVICE_NAME
+    content = build_clips_service_unit(project_root=project_root, python_bin=python_bin)
+    changed = (not unit_path.exists()) or (
+        unit_path.read_text(encoding="utf-8", errors="replace") != content
+    )
+    if changed:
+        unit_path.write_text(content, encoding="utf-8")
+        if daemon_reload:
+            _run_cmd(["systemctl", "--user", "daemon-reload"], timeout=5.0)
+    if enable:
+        st = get_service_status(CLIPS_SERVICE_NAME)
+        if not st.enabled:
+            _run_cmd(["systemctl", "--user", "enable", CLIPS_SERVICE_NAME], timeout=5.0)
+    return unit_path
+
+
+def ensure_and_start_clips_service() -> tuple[bool, str]:
+    """Ensure antidrift-clips.service exists, has display env, and is running."""
+    import_gui_session_env_to_systemd()
+    ensure_clips_systemd_unit(daemon_reload=True, enable=True)
+    st = get_service_status(CLIPS_SERVICE_NAME)
+    if st.active:
+        return True, f"{CLIPS_SERVICE_NAME} activo (PID {st.pid or '?'})"
+    return run_service_action("start", CLIPS_SERVICE_NAME)
+
+
+def get_all_services_status() -> dict[str, ServiceStatus]:
+    """Return status snapshot dict keyed by systemd unit name for all Studio services."""
+    return {unit: get_service_status(unit) for unit, _label in STUDIO_SERVICES}
+
