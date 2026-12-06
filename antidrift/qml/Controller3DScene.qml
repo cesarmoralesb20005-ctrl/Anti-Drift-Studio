@@ -57,8 +57,21 @@ Item {
     property bool dpadLeft: false
     property bool dpadRight: false
     property bool connected: false
+    property int batteryLevel: -1
+    property bool batteryCharging: false
 
     property string bgHex: "#080B0F"
+    property string accentHex: "#10B981"
+
+    onBgHexChanged: {
+        if (typeof studioBackdropCanvas !== "undefined") studioBackdropCanvas.requestPaint()
+        if (typeof esdMatCanvas !== "undefined") esdMatCanvas.requestPaint()
+    }
+    onAccentHexChanged: {
+        if (typeof studioBackdropCanvas !== "undefined") studioBackdropCanvas.requestPaint()
+        if (typeof esdMatCanvas !== "undefined") esdMatCanvas.requestPaint()
+        _syncWorkshopAccent()
+    }
 
     // Orbit camera state (drag to rotate 360, wheel to zoom, double-click to reset)
     // True perpendicular Frontal default (-11 deg elevation matches controller faceplate angle so underside stays hidden).
@@ -326,9 +339,28 @@ Item {
 
     // --- Indexed node & material maps for active loaded model ---
     property var _activeModel: null
+    property var _workshopModel: null
     property var _nodes: ({})
     property var _mats: ({})
     property var _currentPalette: ({})
+
+    function _loadWorkshopStage() {
+        if (typeof workshopContainer === "undefined" || !workshopContainer || _workshopModel) return
+        var comp = Qt.createComponent("workshop3d/Workshop_stage.qml")
+        if (comp.status === Component.Ready) {
+            _workshopModel = comp.createObject(workshopContainer)
+            _syncWorkshopAccent()
+        } else if (comp.status === Component.Error) {
+            console.warn("3D workshop load error:", comp.errorString())
+        } else {
+            comp.statusChanged.connect(function() {
+                if (comp.status === Component.Ready && !_workshopModel) {
+                    _workshopModel = comp.createObject(workshopContainer)
+                    _syncWorkshopAccent()
+                }
+            })
+        }
+    }
 
     function _loadFamilyModel() {
         if (typeof modelContainer === "undefined" || !modelContainer) return
@@ -579,6 +611,7 @@ Item {
     }
 
     function _requestHoloRepaint() {
+        if (typeof holoCanvasBattery !== "undefined") holoCanvasBattery.requestPaint()
         if (!gunsmithMode) return
         holoCanvasL.requestPaint()
         holoCanvasR.requestPaint()
@@ -644,6 +677,181 @@ Item {
         ctx.clearRect(0, 0, w, h)
         if (!sceneRoot.gunsmithMode) return
         sceneRoot._drawTriggerHologram(ctx, w * 0.5, h * 0.5, w * 0.36, rawFrac, outFrac, dzVal, maxCap, isSel)
+    }
+
+    function _paintBatteryHoloCanvas(ctx, w, h, lvl, charging) {
+        ctx.clearRect(0, 0, w, h)
+        if (!sceneRoot.connected || (lvl < 0 && !charging)) return
+        sceneRoot._drawBatteryHologram(ctx, w, h, lvl, charging)
+    }
+
+    function _drawBatteryHologram(ctx, w, h, lvl, charging) {
+        ctx.save()
+        var pct = lvl >= 0 ? Math.max(0, Math.min(100, lvl)) : -1
+        var sx = w * 0.5
+        var sy = h * 0.5
+
+        var accent = "#10B981"
+        var bright = "#34D399"
+        var glowSoft = "rgba(16, 185, 129, 0.28)"
+        if (charging) {
+            accent = "#38BDF8"
+            bright = "#BAE6FD"
+            glowSoft = "rgba(56, 189, 248, 0.30)"
+        } else if (pct >= 0 && pct < 20) {
+            accent = "#F43F5E"
+            bright = "#FDA4AF"
+            glowSoft = "rgba(244, 63, 94, 0.30)"
+        } else if (pct >= 0 && pct < 50) {
+            accent = "#F59E0B"
+            bright = "#FDE68A"
+            glowSoft = "rgba(245, 158, 11, 0.28)"
+        }
+
+        var fillPct = pct >= 0 ? pct : 60
+
+        // Soft holographic halo behind the horizontal AA cylinder
+        var aura = ctx.createRadialGradient(sx, sy, 14, sx, sy, w * 0.46)
+        aura.addColorStop(0.0, glowSoft)
+        aura.addColorStop(0.65, "rgba(7, 11, 17, 0.18)")
+        aura.addColorStop(1.0, "rgba(0, 0, 0, 0.0)")
+        ctx.fillStyle = aura
+        ctx.beginPath()
+        ctx.ellipse(sx - w * 0.46, sy - h * 0.44, w * 0.92, h * 0.88)
+        ctx.fill()
+
+        // Horizontal AA Battery geometry (positive terminal nub on right end)
+        var bw = 176
+        var bh = 86
+        var bx = sx - bw * 0.5 - 4
+        var by = sy - bh * 0.5 - 4
+
+        // Positive AA nub (+ terminal) on right side
+        var nw = 13
+        var nh = 34
+        var nx = bx + bw - 2
+        var ny = sy - 4 - nh * 0.5
+        ctx.fillStyle = "rgba(15, 23, 36, 0.85)"
+        ctx.strokeStyle = bright
+        ctx.lineWidth = 2.2
+        ctx.beginPath()
+        ctx.roundedRect(nx, ny, nw, nh, 5, 5)
+        ctx.fill()
+        ctx.stroke()
+
+        // Positive cap rim collar
+        ctx.fillStyle = bright
+        ctx.fillRect(nx + nw - 6, ny + 7, 3, nh - 14)
+
+        // Outer glowing horizontal AA glass body
+        ctx.fillStyle = "rgba(7, 11, 17, 0.70)"
+        ctx.strokeStyle = accent
+        ctx.lineWidth = 2.6
+        ctx.beginPath()
+        ctx.roundedRect(bx, by, bw, bh, 14, 14)
+        ctx.fill()
+        ctx.stroke()
+
+        // Left (-) & Right (+) metallic/holographic AA end shoulder bands
+        ctx.fillStyle = "rgba(148, 163, 184, 0.14)"
+        ctx.fillRect(bx + 6, by + 3, 18, bh - 6)
+        ctx.fillRect(bx + bw - 24, by + 3, 18, bh - 6)
+
+        // 5 horizontal rising energy cells inside the AA cylinder (left -> right)
+        var innerLeft = bx + 28
+        var innerRight = bx + bw - 28
+        var innerW = innerRight - innerLeft
+        var innerY = by + 11
+        var innerH = bh - 22
+        var segs = 5
+        var segGap = 5
+        var segW = (innerW - segGap * (segs - 1)) / segs
+        var activeSegs = Math.max(pct > 0 ? 1 : 0, Math.round((fillPct / 100.0) * segs))
+
+        for (var i = 0; i < segs; i++) {
+            var segX = innerLeft + i * (segW + segGap)
+            var isOn = (i < activeSegs)
+            if (isOn) {
+                var cGrad = ctx.createLinearGradient(segX, innerY, segX, innerY + innerH)
+                cGrad.addColorStop(0.0, accent)
+                cGrad.addColorStop(0.5, bright)
+                cGrad.addColorStop(1.0, accent)
+                ctx.fillStyle = cGrad
+            } else {
+                ctx.fillStyle = "rgba(148, 163, 184, 0.14)"
+            }
+            ctx.beginPath()
+            ctx.roundedRect(segX, innerY, segW, innerH, 4, 4)
+            ctx.fill()
+        }
+
+        // Subtle holographic scanlines across the AA cylinder
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.05)"
+        ctx.lineWidth = 1.0
+        for (var ly = by + 9; ly < by + bh - 7; ly += 6) {
+            ctx.beginPath()
+            ctx.moveTo(bx + 5, ly)
+            ctx.lineTo(bx + bw - 5, ly)
+            ctx.stroke()
+        }
+
+        // Specular horizontal highlight along top edge of AA glass cylinder
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.20)"
+        ctx.lineWidth = 2.0
+        ctx.beginPath()
+        ctx.moveTo(bx + 18, by + 6)
+        ctx.lineTo(bx + bw - 18, by + 6)
+        ctx.stroke()
+
+        // Dark translucent badge pill centered over cells so % readout pops with crystal contrast
+        var cxMid = bx + bw * 0.5
+        var cyMid = by + bh * 0.5
+        ctx.fillStyle = "rgba(6, 10, 16, 0.82)"
+        ctx.strokeStyle = "rgba(248, 250, 252, 0.24)"
+        ctx.lineWidth = 1.2
+        ctx.beginPath()
+        ctx.roundedRect(cxMid - 34, cyMid - 16, 68, 32, 8, 8)
+        ctx.fill()
+        ctx.stroke()
+
+        // Percentage readout inside AA battery
+        ctx.fillStyle = "#F8FAFC"
+        ctx.font = "bold 21px 'JetBrains Mono', monospace"
+        ctx.textAlign = "center"
+        ctx.textBaseline = "middle"
+        ctx.fillText(pct >= 0 ? (pct + "%") : "USB", cxMid, cyMid + 1)
+
+        // Charging bolt on right shoulder (or '+' polarity mark) & '-' on left shoulder
+        ctx.fillStyle = bright
+        ctx.font = "bold 13px 'JetBrains Mono', monospace"
+        ctx.fillText("-", bx + 15, cyMid)
+        if (charging) {
+            var lx = bx + bw - 15
+            var lyc = cyMid
+            ctx.fillStyle = "#FACC15"
+            ctx.strokeStyle = "#0F172A"
+            ctx.lineWidth = 1.4
+            ctx.beginPath()
+            ctx.moveTo(lx + 2, lyc - 8)
+            ctx.lineTo(lx - 6, lyc + 1)
+            ctx.lineTo(lx - 1, lyc + 1)
+            ctx.lineTo(lx - 3, lyc + 8)
+            ctx.lineTo(lx + 6, lyc - 1)
+            ctx.lineTo(lx + 1, lyc - 1)
+            ctx.closePath()
+            ctx.fill()
+            ctx.stroke()
+        } else {
+            ctx.fillStyle = bright
+            ctx.fillText("+", bx + bw - 15, cyMid)
+        }
+
+        // Micro telemetry status label subtly tucked right below the AA cylinder
+        ctx.fillStyle = bright
+        ctx.font = "bold 10px 'JetBrains Mono', monospace"
+        ctx.fillText(charging ? "CARGANDO" : (pct >= 0 && pct < 20 ? "BATERÍA BAJA" : "AA · BATERÍA"), cxMid, by + bh + 12)
+
+        ctx.restore()
     }
 
     function _drawStickHologram(ctx, sx, sy, radius, rawX, rawY, cleanX, cleanY, cX, cY, dzVal, outerComp, mode, isSel) {
@@ -922,7 +1130,10 @@ Item {
         leaderCanvas.requestPaint()
     }
 
-    Component.onCompleted: _loadFamilyModel()
+    Component.onCompleted: {
+        _loadWorkshopStage()
+        _loadFamilyModel()
+    }
 
     onLxChanged: { _syncTransforms(); holoCanvasL.requestPaint() }
     onLyChanged: { _syncTransforms(); holoCanvasL.requestPaint() }
@@ -959,7 +1170,9 @@ Item {
     onDpadDownChanged: _syncTransforms()
     onDpadLeftChanged: _syncTransforms()
     onDpadRightChanged: _syncTransforms()
-    onConnectedChanged: _updateGuideGlow()
+    onConnectedChanged: { _updateGuideGlow(); if (typeof holoCanvasBattery !== "undefined") holoCanvasBattery.requestPaint() }
+    onBatteryLevelChanged: { if (typeof holoCanvasBattery !== "undefined") holoCanvasBattery.requestPaint() }
+    onBatteryChargingChanged: { if (typeof holoCanvasBattery !== "undefined") holoCanvasBattery.requestPaint() }
 
     // Compute 2D projected coordinates for Gunsmith attachment leader lines
     function _anchor3DScenePos(slotId) {
@@ -986,14 +1199,83 @@ Item {
         return Qt.vector3d(0, 0, 0)
     }
 
+    function _syncWorkshopAccent() {
+        if (!_workshopModel) return
+        var c = Qt.color(sceneRoot.accentHex)
+        function walkMat(obj) {
+            if (!obj) return
+            if (obj.materials !== undefined && obj.materials.length !== undefined) {
+                for (var mi = 0; mi < obj.materials.length; mi++) {
+                    var m = obj.materials[mi]
+                    if (m && m.objectName === "Mat_BenchAccent") {
+                        m.baseColor = c
+                        m.emissiveFactor = Qt.vector3d(c.r * 1.15, c.g * 1.15, c.b * 1.15)
+                    }
+                }
+            }
+            if (obj.children !== undefined && obj.children.length !== undefined) {
+                for (var i = 0; i < obj.children.length; i++) walkMat(obj.children[i])
+            }
+        }
+        walkMat(_workshopModel)
+    }
+
+    // Softbox Studio Radial Halo Backdrop (blends theme bgHex edges into subtle workshop studio glow)
+    Canvas {
+        id: studioBackdropCanvas
+        anchors.fill: parent
+        z: -1
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onPaint: {
+            var ctx = getContext("2d")
+            ctx.clearRect(0, 0, width, height)
+            if (width < 10 || height < 10) return
+
+            var bg = Qt.color(sceneRoot.bgHex)
+            var ac = Qt.color(sceneRoot.accentHex)
+            var rBg = Math.round(bg.r * 255)
+            var gBg = Math.round(bg.g * 255)
+            var bBg = Math.round(bg.b * 255)
+            var rAc = Math.round(ac.r * 255)
+            var gAc = Math.round(ac.g * 255)
+            var bAc = Math.round(ac.b * 255)
+
+            // Base vertical gradient (subtle lifted slate ceiling -> dark theme floor)
+            var vGrad = ctx.createLinearGradient(0, 0, 0, height)
+            vGrad.addColorStop(0.0, "rgb(" + Math.min(255, rBg + 14) + "," + Math.min(255, gBg + 18) + "," + Math.min(255, bBg + 24) + ")")
+            vGrad.addColorStop(0.55, "rgb(" + Math.min(255, rBg + 7) + "," + Math.min(255, gBg + 9) + "," + Math.min(255, bBg + 13) + ")")
+            vGrad.addColorStop(1.0, "rgb(" + rBg + "," + gBg + "," + bBg + ")")
+            ctx.fillStyle = vGrad
+            ctx.fillRect(0, 0, width, height)
+
+            // Softbox radial studio bloom centered slightly behind/above the controller
+            var cx = width * 0.50
+            var cy = height * 0.42
+            var maxR = Math.max(width, height) * 0.62
+            var rGrad = ctx.createRadialGradient(cx, cy, maxR * 0.04, cx, cy, maxR)
+            rGrad.addColorStop(0.0, "rgba(" + Math.min(255, Math.round(rBg + 24 + rAc * 0.08)) + "," + Math.min(255, Math.round(gBg + 30 + gAc * 0.08)) + "," + Math.min(255, Math.round(bBg + 38 + bAc * 0.08)) + ", 0.85)")
+            rGrad.addColorStop(0.45, "rgba(" + Math.min(255, rBg + 10) + "," + Math.min(255, gBg + 13) + "," + Math.min(255, bBg + 18) + ", 0.42)")
+            rGrad.addColorStop(1.0, "rgba(" + rBg + "," + gBg + "," + bBg + ", 0.0)")
+            ctx.fillStyle = rGrad
+            ctx.fillRect(0, 0, width, height)
+        }
+    }
+
     View3D {
         id: view3d
         anchors.fill: parent
         camera: mainCamera
 
         environment: SceneEnvironment {
-            clearColor: Qt.color(sceneRoot.bgHex)
-            backgroundMode: SceneEnvironment.Color
+            backgroundMode: SceneEnvironment.Transparent
+            fog: Fog {
+                enabled: true
+                color: Qt.color(sceneRoot.bgHex)
+                depthEnabled: true
+                depthNear: 3.6
+                depthFar: 9.8
+            }
             lightProbe: Texture {
                 source: "studio_softbox.hdr"
             }
@@ -1001,6 +1283,24 @@ Item {
             antialiasingMode: SceneEnvironment.MSAA
             antialiasingQuality: SceneEnvironment.High
             tonemapMode: SceneEnvironment.TonemapModeFilmic
+        }
+
+        // Subtle workshop under-shelf LED fill lights illuminating rear instruments & wall slats
+        PointLight {
+            position: Qt.vector3d(-1.4, 0.70, -3.25)
+            brightness: 1.45
+            color: "#cce2ff"
+            constantFade: 1.0
+            linearFade: 0.34
+            quadraticFade: 0.18
+        }
+        PointLight {
+            position: Qt.vector3d(1.4, 0.70, -3.25)
+            brightness: 1.45
+            color: "#cce2ff"
+            constantFade: 1.0
+            linearFade: 0.34
+            quadraticFade: 0.18
         }
 
         // 4-point Studio Lighting (key + front detail fill + dual rim separation for dark shells)
@@ -1049,6 +1349,73 @@ Item {
 
         Node {
             id: modelContainer
+        }
+
+        // Real 3D Gunsmith Workshop Bench, ESD Calibration Mat & Atmospheric Rear Instruments
+        Node {
+            id: workshopContainer
+            visible: sceneRoot.orbitPitch <= 10.0
+        }
+
+        Model {
+            id: esdMatOverlay
+            source: "#Rectangle"
+            visible: sceneRoot.orbitPitch <= 10.0
+            position: Qt.vector3d(0.0, -0.677, 0.0)
+            eulerRotation: Qt.vector3d(-90.0, 0.0, 0.0)
+            scale: Qt.vector3d(4.52 / 100.0, 2.74 / 100.0, 1.0)
+            materials: PrincipledMaterial {
+                lighting: PrincipledMaterial.NoLighting
+                cullMode: PrincipledMaterial.BackFaceCulling
+                alphaMode: PrincipledMaterial.Blend
+                baseColorMap: Texture {
+                    sourceItem: Canvas {
+                        id: esdMatCanvas
+                        width: 1024; height: 620
+                        Component.onCompleted: requestPaint()
+                        onPaint: {
+                            var ctx = getContext("2d")
+                            ctx.clearRect(0, 0, width, height)
+                            var ac = Qt.color(sceneRoot.accentHex)
+                            var acRgb = Math.round(ac.r * 255) + "," + Math.round(ac.g * 255) + "," + Math.round(ac.b * 255)
+
+                            // Subtle ESD cutting-mat calibration grid
+                            ctx.strokeStyle = "rgba(148, 163, 184, 0.085)"
+                            ctx.lineWidth = 1.0
+                            var step = 32
+                            for (var gx = 32; gx < width - 16; gx += step) {
+                                ctx.beginPath(); ctx.moveTo(gx, 24); ctx.lineTo(gx, height - 24); ctx.stroke()
+                            }
+                            for (var gy = 24; gy < height - 12; gy += step) {
+                                ctx.beginPath(); ctx.moveTo(32, gy); ctx.lineTo(width - 32, gy); ctx.stroke()
+                            }
+
+                            // Major perimeter border & ruler ticks
+                            ctx.strokeStyle = "rgba(" + acRgb + ", 0.24)"
+                            ctx.lineWidth = 2.0
+                            ctx.strokeRect(24, 18, width - 48, height - 36)
+
+                            // Concentric calibration rings & crosshair directly under controller
+                            var cx = width * 0.5
+                            var cy = height * 0.5
+                            ctx.strokeStyle = "rgba(" + acRgb + ", 0.18)"
+                            ctx.lineWidth = 1.5
+                            ctx.beginPath(); ctx.arc(cx, cy, 145, 0, Math.PI * 2); ctx.stroke()
+                            ctx.beginPath(); ctx.arc(cx, cy, 225, 0, Math.PI * 2); ctx.stroke()
+
+                            // Diffused radial contact shadow directly beneath the controller
+                            var sh = ctx.createRadialGradient(cx, cy, 30, cx, cy, 220)
+                            sh.addColorStop(0.0, "rgba(2, 4, 8, 0.72)")
+                            sh.addColorStop(0.55, "rgba(2, 4, 8, 0.34)")
+                            sh.addColorStop(1.0, "rgba(2, 4, 8, 0.0)")
+                            ctx.fillStyle = sh
+                            ctx.beginPath()
+                            ctx.ellipse(cx - 220, cy - 120, 440, 240)
+                            ctx.fill()
+                        }
+                    }
+                }
+            }
         }
 
         // Real 3D Hologram Planes inside View3D -> true perspective tilt + depth occlusion behind controller
@@ -1164,6 +1531,35 @@ Item {
                             getContext("2d"), width, height,
                             sceneRoot.rt, sceneRoot.outRt, sceneRoot.rtDz, sceneRoot.rtMax,
                             sceneRoot.selectedSlot === "trigger_r"
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3D AA-Battery Telemetry Hologram (always visible when battery/charging telemetry is present)
+        Model {
+            id: holoPlaneBattery
+            source: "#Rectangle"
+            visible: sceneRoot.connected && (sceneRoot.batteryLevel >= 0 || sceneRoot.batteryCharging) && sceneRoot._activeModel !== null
+            position: sceneRoot.controllerFamily === "joycon"
+                ? Qt.vector3d(0.0, -0.04, 0.02)
+                : Qt.vector3d(0.0, -0.35, 0.06)
+            rotation: cameraRig.sceneRotation
+            readonly property real _sz: sceneRoot.controllerFamily === "joycon" ? 0.27 : 0.37
+            scale: Qt.vector3d(_sz / 100.0, (_sz * 0.60) / 100.0, 1.0)
+            materials: PrincipledMaterial {
+                lighting: PrincipledMaterial.NoLighting
+                cullMode: PrincipledMaterial.BackFaceCulling
+                alphaMode: PrincipledMaterial.Blend
+                baseColorMap: Texture {
+                    sourceItem: Canvas {
+                        id: holoCanvasBattery
+                        width: 240; height: 144
+                        Component.onCompleted: requestPaint()
+                        onPaint: sceneRoot._paintBatteryHoloCanvas(
+                            getContext("2d"), width, height,
+                            sceneRoot.batteryLevel, sceneRoot.batteryCharging
                         )
                     }
                 }

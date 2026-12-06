@@ -137,111 +137,13 @@ from .widgets.gunsmith_stage import GunsmithStageWidget
 from .widgets.macros_tab import MacrosTabWidget
 from .widgets.stick_plot_widget import StickPlotWidget
 
-UI_THEME_OPTIONS: tuple[tuple[str, str], ...] = (
-    ("solid_dark", "Oscuro Sólido (Antigravity)"),
-    ("graphite_orange", "Grafito Industrial (Naranja)"),
-    ("nord_slate", "Nord Polar"),
-    ("crimson_oled", "Negro OLED (Carmesí)"),
-    ("esmeralda", "Esmeralda Clásico"),
-)
-
-UI_THEMES: dict[str, dict[str, str]] = {
-    "solid_dark": {
-        "win_bg": "#0B0B0C",
-        "card_bg": "#131315",
-        "header_bg": "#101012",
-        "inset_bg": "#080809",
-        "btn_bg": "#1A1A1D",
-        "btn_hover": "#242428",
-        "border": "#252528",
-        "border_hover": "#3A3A3F",
-        "text": "#EDEDEF",
-        "muted": "#9A9AA0",
-        "accent": "#3B82F6",
-        "accent_hover": "#2563EB",
-        "accent_bright": "#60A5FA",
-        "accent_dim_bg": "#1D1D21",
-        "accent_dim_fg": "#F4F4F5",
-        "status_bg": "#080809",
-    },
-    "graphite_orange": {
-        "win_bg": "#141416",
-        "card_bg": "#1C1C20",
-        "header_bg": "#18181B",
-        "inset_bg": "#111113",
-        "btn_bg": "#232328",
-        "btn_hover": "#2D2D34",
-        "border": "#2D2D34",
-        "border_hover": "#42424D",
-        "text": "#F4F4F5",
-        "muted": "#A1A1AA",
-        "accent": "#EA580C",
-        "accent_hover": "#C2410C",
-        "accent_bright": "#FB923C",
-        "accent_dim_bg": "#2B1810",
-        "accent_dim_fg": "#FDBA74",
-        "status_bg": "#111113",
-    },
-    "nord_slate": {
-        "win_bg": "#242933",
-        "card_bg": "#2E3440",
-        "header_bg": "#292E39",
-        "inset_bg": "#1E222A",
-        "btn_bg": "#363D4B",
-        "btn_hover": "#434C5E",
-        "border": "#3B4252",
-        "border_hover": "#4C566A",
-        "text": "#ECEFF4",
-        "muted": "#9AA5B8",
-        "accent": "#5E81AC",
-        "accent_hover": "#4C6A92",
-        "accent_bright": "#88C0D0",
-        "accent_dim_bg": "#2A3646",
-        "accent_dim_fg": "#88C0D0",
-        "status_bg": "#1E222A",
-    },
-    "crimson_oled": {
-        "win_bg": "#09090B",
-        "card_bg": "#121216",
-        "header_bg": "#0E0E12",
-        "inset_bg": "#070709",
-        "btn_bg": "#18181E",
-        "btn_hover": "#22222A",
-        "border": "#27272A",
-        "border_hover": "#3F3F46",
-        "text": "#FAFAFA",
-        "muted": "#A1A1AA",
-        "accent": "#E11D48",
-        "accent_hover": "#BE123C",
-        "accent_bright": "#FB7185",
-        "accent_dim_bg": "#2C1019",
-        "accent_dim_fg": "#FDA4AF",
-        "status_bg": "#070709",
-    },
-    "esmeralda": {
-        "win_bg": "#090B0E",
-        "card_bg": "#0F1318",
-        "header_bg": "#0C1014",
-        "inset_bg": "#07090C",
-        "btn_bg": "#141920",
-        "btn_hover": "#1B222C",
-        "border": "#1E2630",
-        "border_hover": "#3B495B",
-        "text": "#F8FAFC",
-        "muted": "#94A3B8",
-        "accent": "#059669",
-        "accent_hover": "#047857",
-        "accent_bright": "#10B981",
-        "accent_dim_bg": "#0B261E",
-        "accent_dim_fg": "#34D399",
-        "status_bg": "#080A0D",
-    },
-}
+from . import theme as _theme
+from .theme import UI_THEME_OPTIONS, UI_THEMES  # noqa: F401  (re-exported)
 
 
 def build_app_stylesheet(theme_id: str = "solid_dark") -> str:
     """Build full QSS stylesheet from the selected theme palette."""
-    t = UI_THEMES.get((theme_id or "").strip().lower(), UI_THEMES["solid_dark"])
+    t = _theme.resolve(theme_id)
     return f"""
 QMainWindow, QDialog {{
     background-color: {t['win_bg']};
@@ -357,7 +259,7 @@ QPushButton:pressed {{
     background-color: {t['inset_bg']};
 }}
 QPushButton:disabled {{
-    color: #52525B;
+    color: {t['disabled']};
     background-color: {t['inset_bg']};
     border-color: {t['border']};
 }}
@@ -377,14 +279,6 @@ QPushButton#AccentBtn {{
 QPushButton#AccentBtn:hover {{
     background-color: {t['accent']};
     color: #FFFFFF;
-}}
-QPushButton#DangerBtn {{
-    background-color: #2A1215;
-    color: #FCA5A5;
-    border: 1px solid #991B1B;
-}}
-QPushButton#DangerBtn:hover {{
-    background-color: #3B181C;
 }}
 QPushButton#MiniPill {{
     padding: 4px 9px;
@@ -411,12 +305,6 @@ QPushButton#ProtectToggleOn {{
 QPushButton#ProtectToggleOn:hover {{
     background-color: {t['accent']};
     color: #FFFFFF;
-}}
-QPushButton#ProtectToggleOff {{
-    background-color: #261B0D;
-    color: #FBBF24;
-    border: 1px solid #92400E;
-    padding: 6px 14px;
 }}
 QToolButton {{
     background: transparent;
@@ -546,6 +434,88 @@ QPlainTextEdit {{
     font-family: "JetBrains Mono", "Fira Code", monospace;
     font-size: 11px;
     padding: 8px;
+}}
+QFrame#InsetPanel {{
+    background-color: {t['panel_bg']};
+    border: 1px solid {t['border']};
+    border-radius: 12px;
+}}
+QFrame#InsetRow {{
+    background-color: {t['inset_bg']};
+    border: 1px solid {t['border']};
+    border-radius: 7px;
+}}
+QLabel#StatusPill {{
+    background-color: {t['btn_bg']};
+    color: {t['muted']};
+    border: 1px solid {t['border']};
+    border-radius: 9px;
+    padding: 3px 10px;
+    font-weight: 600;
+}}
+QLabel[tone="ok"] {{ color: {t['ok']}; }}
+QLabel[tone="warn"] {{ color: {t['warn']}; }}
+QLabel[tone="err"] {{ color: {t['err']}; }}
+QLabel[tone="muted"] {{ color: {t['muted']}; }}
+QLabel[tone="accent"] {{ color: {t['accent_bright']}; }}
+QLabel#StatusPill[tone="ok"] {{ background-color: {t['accent_dim_bg']}; border-color: {t['ok']}; }}
+QLabel#StatusPill[tone="warn"] {{ border-color: {t['warn']}; }}
+QLabel#StatusPill[tone="err"] {{ border-color: {t['err']}; }}
+QPushButton#DangerBtn {{
+    background-color: {_theme.rgba(t['err'], 0.12)};
+    color: {t['err']};
+    border: 1px solid {_theme.rgba(t['err'], 0.55)};
+}}
+QPushButton#DangerBtn:hover {{
+    background-color: {_theme.rgba(t['err'], 0.22)};
+}}
+QPushButton#DangerBtn:checked {{
+    background-color: {t['err']};
+    color: #FFFFFF;
+}}
+QPushButton#ProtectToggleOff {{
+    background-color: {_theme.rgba(t['warn'], 0.12)};
+    color: {t['warn']};
+    border: 1px solid {_theme.rgba(t['warn'], 0.55)};
+    padding: 6px 14px;
+}}
+QToolTip {{
+    background-color: {t['card_bg']};
+    color: {t['text']};
+    border: 1px solid {t['border_hover']};
+    padding: 4px 6px;
+}}
+QGroupBox {{
+    border: 1px solid {t['border']};
+    border-radius: 8px;
+    margin-top: 10px;
+    color: {t['text']};
+}}
+QGroupBox::title {{
+    subcontrol-origin: margin;
+    left: 10px;
+    color: {t['muted']};
+}}
+QTableView, QTreeView, QTableWidget, QTreeWidget {{
+    background-color: {t['inset_bg']};
+    alternate-background-color: {t['card_bg']};
+    border: 1px solid {t['border']};
+    color: {t['text']};
+    gridline-color: {t['border']};
+    selection-background-color: {t['accent']};
+}}
+QHeaderView::section {{
+    background-color: {t['header_bg']};
+    color: {t['muted']};
+    border: none;
+    border-bottom: 1px solid {t['border']};
+    padding: 4px 6px;
+}}
+QTextEdit, QTextBrowser {{
+    background-color: {t['inset_bg']};
+    border: 1px solid {t['border']};
+    border-radius: 6px;
+    color: {t['text']};
 }}
 QStatusBar {{
     background-color: {t['status_bg']};
@@ -869,6 +839,7 @@ class MainWindow(QMainWindow):
         self._focused_stable_id: str = ""
         self._connected_devs_cache = []
         self._profile_store: ProfileStore = load_profile_store()
+        _theme.set_theme(self._profile_store.ui_theme)
         self.setStyleSheet(build_app_stylesheet(self._profile_store.ui_theme))
         set_sound_profile(self._profile_store.sound_profile)
         self._last_state = ControllerState()
@@ -2598,19 +2569,22 @@ class MainWindow(QMainWindow):
             return
         theme_key = str(tid)
         self.setStyleSheet(build_app_stylesheet(theme_key))
+        _theme.set_theme(theme_key)
         self.style().unpolish(self)
         self.style().polish(self)
+        for w in self.findChildren(QWidget):
+            w.update()
         self._profile_store.ui_theme = theme_key
         save_profile_store(self._profile_store)
         if getattr(self, "_controller_3d_widget", None) is not None:
             t_map = UI_THEMES.get(theme_key, UI_THEMES["solid_dark"])
-            self._controller_3d_widget.set_background_color(t_map["inset_bg"])
+            self._controller_3d_widget.set_background_color(t_map["inset_bg"], t_map.get("accent_bright"))
 
     def _ensure_3d_widget(self) -> Controller3DWidget:
         if self._controller_3d_widget is None:
             t_map = UI_THEMES.get(self._profile_store.ui_theme, UI_THEMES["solid_dark"])
             w3d = Controller3DWidget(palette=self._profile_store.controller_3d_colors, parent=self)
-            w3d.set_background_color(t_map["inset_bg"])
+            w3d.set_background_color(t_map["inset_bg"], t_map.get("accent_bright"))
             w3d.set_family_override(self._family_override)
             w3d.set_config_preview(self._config)
             w3d.set_controller_state(self._last_state)

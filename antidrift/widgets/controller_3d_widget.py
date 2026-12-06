@@ -462,10 +462,12 @@ class Controller3DWidget(QWidget):
         if root is not None and hasattr(root, "setHudSafeBounds"):
             root.setHudSafeBounds(min_rx, max_rx, top_ry, bot_ry, pin_w)
 
-    def set_background_color(self, hex_color: str) -> None:
+    def set_background_color(self, hex_color: str, accent_color: str | None = None) -> None:
         root = self._quick.rootObject() if hasattr(self, "_quick") else None
         if root is not None and QColor(hex_color).isValid():
             root.setProperty("bgHex", QColor(hex_color).name(QColor.NameFormat.HexRgb))
+        if root is not None and accent_color and QColor(accent_color).isValid():
+            root.setProperty("accentHex", QColor(accent_color).name(QColor.NameFormat.HexRgb))
 
     def set_camera_preset(self, preset: str) -> None:
         root = self._quick.rootObject()
@@ -621,6 +623,8 @@ class Controller3DWidget(QWidget):
             ("dpadLeft", st.hat_x < 0),
             ("dpadRight", st.hat_x > 0),
             ("connected", bool(connected)),
+            ("batteryLevel", max(0, min(100, int(st.battery_level))) if st.battery_level is not None else -1),
+            ("batteryCharging", bool(st.battery_charging)),
         ):
             root.setProperty(prop, val)
 
