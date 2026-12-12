@@ -17,6 +17,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from .. import theme as _theme
 from ..config import (
     AXIS_MAX,
     AntiDriftConfig,
@@ -504,6 +505,7 @@ class ControllerWidget(QWidget):
     def _draw_triggers_and_bumpers(
         self, p: QPainter, spec: _ControllerLayoutSpec
     ) -> None:
+        t = _theme.current()
         caps = (
             (1.0, 1.0)
             if spec.family == "wheel"
@@ -514,8 +516,8 @@ class ControllerWidget(QWidget):
             (spec.trigger_labels[1], self._state.rt, spec.rt_rect, caps[1]),
         ):
             frac = max(0.0, min(1.0, float(val) / float(TRIGGER_MAX)))
-            p.setPen(QPen(QColor("#1E2630"), 1.3))
-            p.setBrush(QColor("#07090C"))
+            p.setPen(QPen(QColor(t["border"]), 1.3))
+            p.setBrush(QColor(t["inset_bg"]))
             p.drawRoundedRect(rect, 7, 7)
 
             if frac > 0.01:
@@ -527,12 +529,12 @@ class ControllerWidget(QWidget):
                     max(4.0, fill_h - 4.0),
                 )
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor("#059669"))
+                p.setBrush(QColor(t["accent"]))
                 p.drawRoundedRect(fill_rect, 5, 5)
 
             if cap < 0.99:
                 cap_y = rect.bottom() - rect.height() * max(0.10, cap)
-                p.setPen(QPen(QColor("#F59E0B"), 1.6, Qt.DashLine))
+                p.setPen(QPen(QColor(t["warn"]), 1.6, Qt.DashLine))
                 p.drawLine(
                     QPointF(rect.left() + 3.0, cap_y),
                     QPointF(rect.right() - 3.0, cap_y),
@@ -541,7 +543,7 @@ class ControllerWidget(QWidget):
             else:
                 txt = f"{label} {round(frac * 100)}%"
 
-            p.setPen(QColor("#F8FAFC") if frac > 0.25 else QColor("#94A3B8"))
+            p.setPen(QColor(t["text"]) if frac > 0.25 else QColor(t["muted"]))
             p.setFont(QFont("JetBrains Mono", 8.5 if cap < 0.99 else 9.0, QFont.Bold))
             p.drawText(rect, Qt.AlignCenter, txt)
 
@@ -550,15 +552,15 @@ class ControllerWidget(QWidget):
             (spec.bumper_labels[1], self._state.buttons.get("RB", False), spec.rb_rect),
         ):
             if pressed:
-                p.setPen(QPen(QColor("#10B981"), 1.6))
-                p.setBrush(QColor("#059669"))
+                p.setPen(QPen(QColor(t["accent_bright"]), 1.6))
+                p.setBrush(QColor(t["accent"]))
                 p.drawRoundedRect(rect, 8, 8)
                 p.setPen(QColor("#FFFFFF"))
             else:
-                p.setPen(QPen(QColor("#242E3A"), 1.3))
-                p.setBrush(QColor("#11161C"))
+                p.setPen(QPen(QColor(t["border"]), 1.3))
+                p.setBrush(QColor(t["btn_bg"]))
                 p.drawRoundedRect(rect, 8, 8)
-                p.setPen(QColor("#94A3B8"))
+                p.setPen(QColor(t["muted"]))
             p.setFont(QFont("JetBrains Mono", 9, QFont.Bold))
             p.drawText(rect, Qt.AlignCenter, label)
 
@@ -618,6 +620,7 @@ class ControllerWidget(QWidget):
         return b
 
     def _draw_wheel_shell(self, p: QPainter, _spec: _ControllerLayoutSpec) -> None:
+        t = _theme.current()
         cx, cy = 300.0, 212.0
         half_deg = max(90.0, float(self._config.wheel_rotation_deg) * 0.5)
         raw_norm = max(-1.0, min(1.0, float(self._state.raw_lx) / float(AXIS_MAX)))
@@ -626,7 +629,7 @@ class ControllerWidget(QWidget):
         out_deg = out_norm * half_deg
 
         # Top telemetry arc & degree readout
-        p.setPen(QColor("#94A3B8"))
+        p.setPen(QColor(t["muted"]))
         p.setFont(QFont("JetBrains Mono", 10, QFont.Bold))
         sign_str = "+" if out_deg >= 0.5 else ""
         p.drawText(
@@ -638,7 +641,9 @@ class ControllerWidget(QWidget):
         # Steering deadzone arc indicator above rim
         dz_deg = self._config.wheel_steer_dz * half_deg
         if dz_deg > 0.5:
-            p.setPen(QPen(QColor(16, 185, 129, 135), 4.0, Qt.SolidLine, Qt.RoundCap))
+            dz_arc_col = QColor(t["accent_bright"])
+            dz_arc_col.setAlpha(140)
+            p.setPen(QPen(dz_arc_col, 4.0, Qt.SolidLine, Qt.RoundCap))
             p.setBrush(Qt.NoBrush)
             p.drawArc(
                 QRectF(cx - 166, cy - 166, 332, 332),
@@ -659,9 +664,9 @@ class ControllerWidget(QWidget):
         spokes.addRoundedRect(QRectF(cx - 126, cy - 42, 252, 84), 22, 22)
         spokes.addRoundedRect(QRectF(cx - 42, cy + 12, 84, 122), 18, 18)
         hub_grad = QLinearGradient(cx, cy - 45, cx, cy + 135)
-        hub_grad.setColorAt(0.0, QColor("#18202A"))
-        hub_grad.setColorAt(1.0, QColor("#0B0E12"))
-        p.setPen(QPen(QColor("#2A3544"), 1.6))
+        hub_grad.setColorAt(0.0, QColor(t["knob_cap_hi"]))
+        hub_grad.setColorAt(1.0, QColor(t["knob_cap_lo"]))
+        p.setPen(QPen(QColor(t["border_hover"]), 1.6))
         p.setBrush(hub_grad)
         p.drawPath(spokes)
 
@@ -669,16 +674,16 @@ class ControllerWidget(QWidget):
         p.save()
         p.translate(cx, cy)
         p.rotate(out_deg)
-        p.setPen(QPen(QColor("#11161C"), 30.0))
+        p.setPen(QPen(QColor(t["btn_bg"]), 30.0))
         p.setBrush(Qt.NoBrush)
         p.drawEllipse(QPointF(0, 0), 138.0, 138.0)
 
-        p.setPen(QPen(QColor("#2A3544"), 2.0))
+        p.setPen(QPen(QColor(t["border_hover"]), 2.0))
         p.drawEllipse(QPointF(0, 0), 153.0, 153.0)
         p.drawEllipse(QPointF(0, 0), 123.0, 123.0)
 
-        # Racing top-center stripe (turns green/emerald while turning, crimson at rest)
-        stripe_col = QColor("#10B981") if abs(out_norm) > 0.015 else QColor("#EF4444")
+        # Racing top-center stripe (turns accent while turning, err at rest)
+        stripe_col = QColor(t["accent_bright"]) if abs(out_norm) > 0.015 else QColor(t["err"])
         p.setPen(Qt.NoPen)
         p.setBrush(stripe_col)
         p.drawRoundedRect(QRectF(-7.0, -153.0, 14.0, 30.0), 4, 4)
@@ -688,12 +693,14 @@ class ControllerWidget(QWidget):
         if self._state.mode != "disconnected":
             raw_rad = math.radians(raw_deg - 90.0)
             out_rad = math.radians(out_deg - 90.0)
-            p.setPen(QPen(QColor(244, 63, 94, 165), 2.5, Qt.DashLine))
+            raw_needle = QColor(t["err"])
+            raw_needle.setAlpha(170)
+            p.setPen(QPen(raw_needle, 2.5, Qt.DashLine))
             p.drawLine(
                 QPointF(cx + 124.0 * math.cos(raw_rad), cy + 124.0 * math.sin(raw_rad)),
                 QPointF(cx + 165.0 * math.cos(raw_rad), cy + 165.0 * math.sin(raw_rad)),
             )
-            p.setPen(QPen(QColor("#34D399"), 3.0))
+            p.setPen(QPen(QColor(t["ok"]), 3.0))
             p.drawLine(
                 QPointF(cx + 122.0 * math.cos(out_rad), cy + 122.0 * math.sin(out_rad)),
                 QPointF(cx + 168.0 * math.cos(out_rad), cy + 168.0 * math.sin(out_rad)),
@@ -704,22 +711,22 @@ class ControllerWidget(QWidget):
             hb_rect = QRectF(20, 130, 42, 144)
             hb_frac = max(0.0, min(1.0, float(self._state.handbrake) / float(TRIGGER_MAX)))
             hb_active = hb_frac >= self._config.wheel_handbrake_dz
-            p.setPen(QPen(QColor("#F59E0B") if hb_active else QColor("#242E3A"), 1.4))
-            p.setBrush(QColor("#07090C"))
+            p.setPen(QPen(QColor(t["warn"]) if hb_active else QColor(t["border"]), 1.4))
+            p.setBrush(QColor(t["inset_bg"]))
             p.drawRoundedRect(hb_rect, 7, 7)
             if hb_frac > 0.01:
                 fh = hb_rect.height() * hb_frac
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor("#F59E0B") if hb_active else QColor("#059669"))
+                p.setBrush(QColor(t["warn"]) if hb_active else QColor(t["accent"]))
                 p.drawRoundedRect(
                     QRectF(hb_rect.left() + 3, hb_rect.bottom() - fh + 3, hb_rect.width() - 6, max(4.0, fh - 6)),
                     5,
                     5,
                 )
             dz_y = hb_rect.bottom() - hb_rect.height() * self._config.wheel_handbrake_dz
-            p.setPen(QPen(QColor("#EF4444"), 1.2, Qt.DashLine))
+            p.setPen(QPen(QColor(t["err"]), 1.2, Qt.DashLine))
             p.drawLine(QPointF(hb_rect.left() + 3, dz_y), QPointF(hb_rect.right() - 3, dz_y))
-            p.setPen(QColor("#F8FAFC") if hb_active else QColor("#94A3B8"))
+            p.setPen(QColor(t["text"]) if hb_active else QColor(t["muted"]))
             p.setFont(QFont("JetBrains Mono", 7.5, QFont.Bold))
             p.drawText(QRectF(12, 108, 58, 18), Qt.AlignCenter, "F.MANO")
             p.drawText(hb_rect, Qt.AlignCenter, f"{round(hb_frac * 100)}%")
@@ -729,20 +736,20 @@ class ControllerWidget(QWidget):
         if smode != "none":
             sh_rect = QRectF(534, 136, 52, 134)
             shift_on = self._state.buttons.get("LB", False) or self._state.buttons.get("RB", False)
-            p.setPen(QPen(QColor("#10B981") if shift_on else QColor("#242E3A"), 1.4))
-            p.setBrush(QColor("#090D12"))
+            p.setPen(QPen(QColor(t["accent_bright"]) if shift_on else QColor(t["border"]), 1.4))
+            p.setBrush(QColor(t["inset_bg"]))
             p.drawRoundedRect(sh_rect, 8, 8)
-            p.setPen(QColor("#94A3B8"))
+            p.setPen(QColor(t["muted"]))
             p.setFont(QFont("JetBrains Mono", 7.5, QFont.Bold))
             mode_lbl = {"paddles": "LEVAS", "sequential": "SEQ", "h_shifter": "H-GATE"}.get(smode, "CAJA")
             p.drawText(QRectF(528, 114, 64, 18), Qt.AlignCenter, mode_lbl)
             gear_txt = self._state.shifter_gear or (
                 "▼" if self._state.buttons.get("LB") else ("▲" if self._state.buttons.get("RB") else "N")
             )
-            p.setPen(QColor("#34D399") if (shift_on or self._state.shifter_gear) else QColor("#E2E8F0"))
+            p.setPen(QColor(t["ok"]) if (shift_on or self._state.shifter_gear) else QColor(t["text_soft"]))
             p.setFont(QFont("JetBrains Mono", 18, QFont.Bold))
             p.drawText(QRectF(534, 152, 52, 68), Qt.AlignCenter, gear_txt)
-            p.setPen(QColor("#64748B"))
+            p.setPen(QColor(t["muted"]))
             p.setFont(QFont("JetBrains Mono", 7.5, QFont.Bold))
             p.drawText(
                 QRectF(534, 230, 52, 26),
@@ -754,19 +761,20 @@ class ControllerWidget(QWidget):
         if self._config.wheel_clutch_mode != "none" or self._state.clutch > 10:
             cl_rect = QRectF(52, 404, 96, 42)
             cfrac = max(0.0, min(1.0, float(self._state.clutch) / float(TRIGGER_MAX)))
-            p.setPen(QPen(QColor("#1E2630"), 1.3))
-            p.setBrush(QColor("#07090C"))
+            p.setPen(QPen(QColor(t["border"]), 1.3))
+            p.setBrush(QColor(t["inset_bg"]))
             p.drawRoundedRect(cl_rect, 7, 7)
             if cfrac > 0.01:
                 fh = cl_rect.height() * cfrac
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor("#38BDF8"))
+                p.setBrush(QColor(t["accent3"]))
                 p.drawRoundedRect(QRectF(cl_rect.left() + 2, cl_rect.bottom() - fh + 2, cl_rect.width() - 4, max(4.0, fh - 4)), 5, 5)
-            p.setPen(QColor("#F8FAFC") if cfrac > 0.25 else QColor("#94A3B8"))
+            p.setPen(QColor(t["text"]) if cfrac > 0.25 else QColor(t["muted"]))
             p.setFont(QFont("JetBrains Mono", 8.5, QFont.Bold))
             p.drawText(cl_rect, Qt.AlignCenter, f"Embr {round(cfrac * 100)}%")
 
     def _draw_shell(self, p: QPainter, spec: _ControllerLayoutSpec) -> None:
+        t = _theme.current()
         if spec.family == "wheel":
             self._draw_wheel_shell(p, spec)
             return
@@ -789,10 +797,10 @@ class ControllerWidget(QWidget):
         p.restore()
 
         shell_grad = QLinearGradient(300, 96, 300, 434)
-        shell_grad.setColorAt(0.0, QColor("#171E27"))
-        shell_grad.setColorAt(0.55, QColor("#11161C"))
-        shell_grad.setColorAt(1.0, QColor("#0B0E12"))
-        p.setPen(QPen(QColor("#2A3544"), 1.6))
+        shell_grad.setColorAt(0.0, QColor(t["knob_cap_hi"]))
+        shell_grad.setColorAt(0.55, QColor(t["btn_bg"]))
+        shell_grad.setColorAt(1.0, QColor(t["knob_cap_lo"]))
+        p.setPen(QPen(QColor(t["border_hover"]), 1.6))
         p.setBrush(shell_grad)
         p.drawPath(body)
 
@@ -806,28 +814,31 @@ class ControllerWidget(QWidget):
             tp_path.lineTo(tr.left() + 16, tr.bottom())
             tp_path.quadTo(tr.left() + 8, tr.bottom(), tr.left() + 6, tr.bottom() - 8)
             tp_path.closeSubpath()
-            p.setPen(QPen(QColor("#059669"), 1.2))
-            p.setBrush(QColor("#0B0F14"))
+            p.setPen(QPen(QColor(t["accent"]), 1.2))
+            p.setBrush(QColor(t["inset_bg"]))
             p.drawPath(tp_path)
             # Subtle DualSense top lightbar accent
-            p.setPen(QPen(QColor("#10B981"), 2.0))
+            p.setPen(QPen(QColor(t["accent_bright"]), 2.0))
             p.drawLine(
                 QPointF(tr.left() + 12, tr.top() + 6),
                 QPointF(tr.right() - 12, tr.top() + 6),
             )
         elif spec.family == "nintendo_pro":
             # Translucent Switch Pro center grip seam framing
-            p.setPen(QPen(QColor(255, 255, 255, 18), 1.2))
+            seam = QColor(t["text"])
+            seam.setAlpha(18)
+            p.setPen(QPen(seam, 1.2))
             p.drawLine(QPointF(230, 110), QPointF(230, 322))
             p.drawLine(QPointF(370, 110), QPointF(370, 322))
 
     def _draw_joycon_shell(self, p: QPainter) -> None:
+        t = _theme.current()
         # Clean center Joy-Con Comfort Grip bridge (stays framed cleanly between the two Joy-Con rails)
         grip = QPainterPath()
         grip.addRoundedRect(QRectF(204, 128, 192, 206), 16, 16)
 
-        p.setPen(QPen(QColor("#242E3A"), 1.4))
-        p.setBrush(QColor("#0D1116"))
+        p.setPen(QPen(QColor(t["border"]), 1.4))
+        p.setBrush(QColor(t["panel_bg"]))
         p.drawPath(grip)
 
         # Left & Right Joy-Con vertical rail shells
@@ -857,9 +868,9 @@ class ControllerWidget(QWidget):
                 path.closeSubpath()
 
             grad = QLinearGradient(jc_rect.left(), jc_rect.top(), jc_rect.left(), jc_rect.bottom())
-            grad.setColorAt(0.0, QColor("#18202A"))
-            grad.setColorAt(1.0, QColor("#10151C"))
-            p.setPen(QPen(QColor("#2A3544"), 1.5))
+            grad.setColorAt(0.0, QColor(t["knob_cap_hi"]))
+            grad.setColorAt(1.0, QColor(t["knob_cap_lo"]))
+            p.setPen(QPen(QColor(t["border_hover"]), 1.5))
             p.setBrush(grad)
             p.drawPath(path)
 
@@ -874,17 +885,18 @@ class ControllerWidget(QWidget):
         # Center b7. status LEDs on Joy-Con grip
         p.setPen(Qt.NoPen)
         for i in range(4):
-            p.setBrush(QColor("#10B981") if i == 0 else QColor("#26303D"))
+            p.setBrush(QColor(t["accent_bright"]) if i == 0 else QColor(t["border"]))
             p.drawRect(QRectF(276 + i * 14, 224, 6, 6))
 
     def _draw_center_cluster(
         self, p: QPainter, spec: _ControllerLayoutSpec
     ) -> None:
+        t = _theme.current()
         g_pressed = self._state.buttons.get("GUIDE", False)
         gc = spec.guide
         g_rad = 13.0 if spec.family in ("nintendo_pro", "joycon") else 17.0
-        p.setPen(QPen(QColor("#10B981") if g_pressed else QColor("#E2E8F0") if spec.family == "xbox" else QColor("#2D3748"), 1.9))
-        p.setBrush(QColor("#059669") if g_pressed else QColor("#080B0F"))
+        p.setPen(QPen(QColor(t["accent_bright"]) if g_pressed else QColor(t["text_soft"]) if spec.family == "xbox" else QColor(t["border_hover"]), 1.9))
+        p.setBrush(QColor(t["accent"]) if g_pressed else QColor(t["inset_bg"]))
         p.drawEllipse(gc, g_rad, g_rad)
 
         if spec.family == "xbox":
@@ -895,7 +907,7 @@ class ControllerWidget(QWidget):
             p.setClipPath(clip)
             p.setPen(
                 QPen(
-                    QColor("#FFFFFF") if g_pressed else QColor("#E2E8F0"),
+                    QColor("#FFFFFF") if g_pressed else QColor(t["text_soft"]),
                     2.45,
                     Qt.SolidLine,
                     Qt.RoundCap,
@@ -919,16 +931,16 @@ class ControllerWidget(QWidget):
                 p.drawPath(arm)
             p.restore()
         elif spec.family == "playstation":
-            p.setPen(QColor("#FFFFFF") if g_pressed else QColor("#94A3B8"))
+            p.setPen(QColor("#FFFFFF") if g_pressed else QColor(t["muted"]))
             p.setFont(QFont("JetBrains Mono", 8, QFont.Bold))
             p.drawText(QRectF(gc.x() - 14, gc.y() - 10, 28, 20), Qt.AlignCenter, "PS")
         elif spec.family == "wheel":
-            p.setPen(QColor("#FFFFFF") if g_pressed else QColor("#EF4444"))
+            p.setPen(QColor("#FFFFFF") if g_pressed else QColor(t["err"]))
             p.setFont(QFont("JetBrains Mono", 8.5, QFont.Bold))
             p.drawText(QRectF(gc.x() - 14, gc.y() - 10, 28, 20), Qt.AlignCenter, "GT")
         else:
             # Nintendo Home icon
-            p.setPen(QColor("#FFFFFF") if g_pressed else QColor("#94A3B8"))
+            p.setPen(QColor("#FFFFFF") if g_pressed else QColor(t["muted"]))
             p.setFont(QFont("Sans Serif", 8, QFont.Bold))
             p.drawText(QRectF(gc.x() - 12, gc.y() - 11, 24, 22), Qt.AlignCenter, "⌂")
 
@@ -943,14 +955,14 @@ class ControllerWidget(QWidget):
             ("MENU", spec.menu, labels[1]),
         ):
             pressed = self._state.buttons.get(key, False)
-            p.setPen(QPen(QColor("#10B981") if pressed else QColor("#CBD5E1") if spec.family == "xbox" else QColor("#2D3748"), 1.5))
-            p.setBrush(QColor("#059669") if pressed else QColor("#080B0F"))
+            p.setPen(QPen(QColor(t["accent_bright"]) if pressed else QColor(t["text_soft"]) if spec.family == "xbox" else QColor(t["border_hover"]), 1.5))
+            p.setBrush(QColor(t["accent"]) if pressed else QColor(t["inset_bg"]))
             if spec.family == "playstation":
                 pill = QRectF(center.x() - 6, center.y() - 12, 12, 24)
                 p.drawRoundedRect(pill, 5, 5)
             else:
                 p.drawEllipse(center, 11.0, 11.0)
-                p.setPen(QColor("#FFFFFF") if pressed else QColor("#94A3B8"))
+                p.setPen(QColor("#FFFFFF") if pressed else QColor(t["muted"]))
                 p.setFont(QFont("JetBrains Mono", 9, QFont.Bold))
                 p.drawText(
                     QRectF(center.x() - 11, center.y() - 11, 22, 22),
@@ -967,21 +979,21 @@ class ControllerWidget(QWidget):
             sh_rect = QRectF(sc.x() - 11.0, sc.y() - 8.5, 22.0, 17.0)
             p.setPen(
                 QPen(
-                    QColor("#10B981")
+                    QColor(t["accent_bright"])
                     if sh_pressed
-                    else QColor("#CBD5E1")
+                    else QColor(t["text_soft"])
                     if spec.family == "xbox"
-                    else QColor("#2D3748"),
+                    else QColor(t["border_hover"]),
                     1.5,
                 )
             )
-            p.setBrush(QColor("#059669") if sh_pressed else QColor("#080B0F"))
+            p.setBrush(QColor(t["accent"]) if sh_pressed else QColor(t["inset_bg"]))
             p.drawRoundedRect(sh_rect, 4.5, 4.5)
 
             # Crisp Share/Capture upload tray + upward arrow icon
             p.setPen(
                 QPen(
-                    QColor("#FFFFFF") if sh_pressed else QColor("#94A3B8"),
+                    QColor("#FFFFFF") if sh_pressed else QColor(t["muted"]),
                     1.45,
                     Qt.SolidLine,
                     Qt.RoundCap,
@@ -1006,11 +1018,12 @@ class ControllerWidget(QWidget):
         if spec.family == "nintendo_pro":
             # Extra decorative Capture button to match Switch Pro
             cap = QRectF(266, 189, 18, 18)
-            p.setPen(QPen(QColor("#2D3748"), 1.3))
-            p.setBrush(QColor("#080B0F"))
+            p.setPen(QPen(QColor(t["border_hover"]), 1.3))
+            p.setBrush(QColor(t["inset_bg"]))
             p.drawRoundedRect(cap, 3, 3)
 
     def _draw_dpad(self, p: QPainter, spec: _ControllerLayoutSpec) -> None:
+        t = _theme.current()
         c = spec.dpad
         hx, hy = self._state.hat_x, self._state.hat_y
 
@@ -1023,10 +1036,10 @@ class ControllerWidget(QWidget):
                 (QPointF(c.x() + 23, c.y()), hx > 0, "▶"),
             ]
             for pt, active, arrow in btns:
-                p.setPen(QPen(QColor("#10B981") if active else QColor("#2A3544"), 1.4))
-                p.setBrush(QColor("#059669") if active else QColor("#080B0F"))
+                p.setPen(QPen(QColor(t["accent_bright"]) if active else QColor(t["border_hover"]), 1.4))
+                p.setBrush(QColor(t["accent"]) if active else QColor(t["inset_bg"]))
                 p.drawEllipse(pt, 11.0, 11.0)
-                p.setPen(QColor("#FFFFFF") if active else QColor("#64748B"))
+                p.setPen(QColor("#FFFFFF") if active else QColor(t["muted"]))
                 p.setFont(QFont("Sans Serif", 7.5, QFont.Bold))
                 p.drawText(QRectF(pt.x() - 10, pt.y() - 10, 20, 20), Qt.AlignCenter, arrow)
             return
@@ -1040,8 +1053,8 @@ class ControllerWidget(QWidget):
                 (QPolygonF([QPointF(c.x() + 28, c.y() - 9), QPointF(c.x() + 28, c.y() + 9), QPointF(c.x() + 12, c.y() + 9), QPointF(c.x() + 5, c.y()), QPointF(c.x() + 12, c.y() - 9)]), hx > 0),
             ]
             for poly, active in wedges:
-                p.setPen(QPen(QColor("#10B981") if active else QColor("#2D3748"), 1.4))
-                p.setBrush(QColor("#059669") if active else QColor("#0B0F14"))
+                p.setPen(QPen(QColor(t["accent_bright"]) if active else QColor(t["border_hover"]), 1.4))
+                p.setBrush(QColor(t["accent"]) if active else QColor(t["inset_bg"]))
                 p.drawPolygon(poly)
             return
 
@@ -1064,8 +1077,8 @@ class ControllerWidget(QWidget):
                 QPointF(c.x() - arm_w, c.y() - arm_w),
             ]
         )
-        p.setPen(QPen(QColor("#E2E8F0") if spec.family == "xbox" else QColor("#2D3748"), 1.8))
-        p.setBrush(QColor("#07090C"))
+        p.setPen(QPen(QColor(t["text_soft"]) if spec.family == "xbox" else QColor(t["border_hover"]), 1.8))
+        p.setBrush(QColor(t["inset_bg"]))
         p.drawPolygon(cross)
 
         # Highlight pressed directional arm cleanly inside the cross
@@ -1078,15 +1091,16 @@ class ControllerWidget(QWidget):
         for rect, active, arrow in arms:
             if active:
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor("#059669"))
+                p.setBrush(QColor(t["accent"]))
                 p.drawRoundedRect(rect, 3, 3)
-            p.setPen(QColor("#FFFFFF") if active else QColor("#64748B"))
+            p.setPen(QColor("#FFFFFF") if active else QColor(t["muted"]))
             p.setFont(QFont("Sans Serif", 7.5, QFont.Bold))
             p.drawText(rect, Qt.AlignCenter, arrow)
 
     def _draw_face_buttons(
         self, p: QPainter, spec: _ControllerLayoutSpec
     ) -> None:
+        t = _theme.current()
         rad = 13.0 if spec.family == "joycon" else 15.5
         for key, (center, symbol, color) in self._face_buttons(spec).items():
             pressed = self._state.buttons.get(key, False)
@@ -1095,11 +1109,11 @@ class ControllerWidget(QWidget):
                 p.setPen(QPen(color.lighter(120), 1.8))
                 p.setBrush(color)
             else:
-                border = QColor("#E2E8F0") if spec.family == "xbox" else QColor(color)
+                border = QColor(t["text_soft"]) if spec.family == "xbox" else QColor(color)
                 if spec.family != "xbox":
                     border.setAlpha(170)
                 p.setPen(QPen(border, 1.7))
-                p.setBrush(QColor("#07090C"))
+                p.setBrush(QColor(t["inset_bg"]))
             p.drawEllipse(center, r, r)
 
             fg = QColor("#FFFFFF") if pressed else color.lighter(115)
@@ -1150,21 +1164,26 @@ class ControllerWidget(QWidget):
         dz: float,
         clicked: bool,
     ) -> None:
+        t = _theme.current()
         well_r = 35.0 if self.active_family() == "joycon" else 39.0
         travel = 21.0 if self.active_family() == "joycon" else 24.0
 
         # Double concentric outer rings matching uploaded Xbox outline cleanly
-        p.setPen(QPen(QColor("#10B981") if clicked else QColor("#E2E8F0") if self.active_family() == "xbox" else QColor("#2A3544"), 1.8))
-        p.setBrush(QColor("#07090C"))
+        p.setPen(QPen(QColor(t["accent_bright"]) if clicked else QColor(t["text_soft"]) if self.active_family() == "xbox" else QColor(t["border_hover"]), 1.8))
+        p.setBrush(QColor(t["inset_bg"]))
         p.drawEllipse(center, well_r, well_r)
 
-        p.setPen(QPen(QColor("#242E3A"), 1.0))
+        p.setPen(QPen(QColor(t["border"]), 1.0))
         p.setBrush(Qt.NoBrush)
         p.drawEllipse(center, well_r - 6.0, well_r - 6.0)
 
         dz_px = max(2.0, dz * travel)
-        p.setPen(QPen(QColor(16, 185, 129, 120), 1.0, Qt.DashLine))
-        p.setBrush(QColor(5, 150, 105, 22))
+        dz_pen = QColor(t["accent_bright"])
+        dz_pen.setAlpha(120)
+        dz_fill = QColor(t["accent"])
+        dz_fill.setAlpha(24)
+        p.setPen(QPen(dz_pen, 1.0, Qt.DashLine))
+        p.setBrush(dz_fill)
         if self._config.dz_mode in ("radial", "hybrid"):
             p.drawEllipse(center, dz_px, dz_px)
         else:
@@ -1187,26 +1206,28 @@ class ControllerWidget(QWidget):
         )
 
         if self._state.mode != "disconnected":
-            p.setPen(QPen(QColor("#F43F5E"), 1.5))
-            p.setBrush(QColor(244, 63, 94, 75))
+            raw_fill = QColor(t["err"])
+            raw_fill.setAlpha(80)
+            p.setPen(QPen(QColor(t["err"]), 1.5))
+            p.setBrush(raw_fill)
             p.drawEllipse(raw_pos, 4.5, 4.5)
 
         cap_r = 18.0 if self.active_family() == "joycon" else 20.0
         moved = abs(out_x) > 400 or abs(out_y) > 400
         if clicked:
-            p.setPen(QPen(QColor("#34D399"), 2.0))
-            p.setBrush(QColor("#059669"))
+            p.setPen(QPen(QColor(t["accent_bright"]), 2.0))
+            p.setBrush(QColor(t["accent"]))
         else:
             p.setPen(
                 QPen(
-                    QColor("#10B981") if moved else QColor("#E2E8F0") if self.active_family() == "xbox" else QColor("#3B4756"),
+                    QColor(t["accent_bright"]) if moved else QColor(t["text_soft"]) if self.active_family() == "xbox" else QColor(t["border_hover"]),
                     1.8,
                 )
             )
-            p.setBrush(QColor("#141920"))
+            p.setBrush(QColor(t["btn_bg"]))
         p.drawEllipse(out_pos, cap_r, cap_r)
 
-        p.setPen(QColor("#F8FAFC") if (clicked or moved) else QColor("#94A3B8"))
+        p.setPen(QColor("#FFFFFF") if clicked else (QColor(t["text"]) if moved else QColor(t["muted"])))
         p.setFont(QFont("JetBrains Mono", 9, QFont.Bold))
         p.drawText(
             QRectF(out_pos.x() - 16, out_pos.y() - 12, 32, 24),
@@ -1218,16 +1239,17 @@ class ControllerWidget(QWidget):
         rects = self._extra_badge_rects()
         if not rects:
             return
+        t = _theme.current()
         for code, rect in rects:
             pressed = self._state.extra_buttons.get(code, False)
             if pressed:
-                p.setPen(QPen(QColor("#10B981"), 1.6))
-                p.setBrush(QColor("#059669"))
+                p.setPen(QPen(QColor(t["accent_bright"]), 1.6))
+                p.setBrush(QColor(t["accent"]))
             else:
-                p.setPen(QPen(QColor("#242E3A"), 1.2))
-                p.setBrush(QColor("#10141A"))
+                p.setPen(QPen(QColor(t["border"]), 1.2))
+                p.setBrush(QColor(t["btn_bg"]))
             p.drawRoundedRect(rect, 5, 5)
-            p.setPen(QColor("#FFFFFF") if pressed else QColor("#94A3B8"))
+            p.setPen(QColor("#FFFFFF") if pressed else QColor(t["muted"]))
             p.setFont(QFont("JetBrains Mono", 8.5, QFont.Bold))
             p.drawText(rect, Qt.AlignCenter, short_extra_badge(code))
 
@@ -1236,31 +1258,32 @@ class ControllerWidget(QWidget):
         chg = bool(self._state.battery_charging)
         if lvl is None and not chg:
             return
+        t = _theme.current()
         pct = max(0, min(100, int(lvl))) if lvl is not None else None
         pill_w = (136.0 if pct is not None else 108.0) if chg else 82.0
         pill_x = (self.LOGICAL_W - pill_w) * 0.5
         pill = QRectF(pill_x, 18.0, pill_w, 24.0)
-        p.setPen(QPen(QColor("#38BDF8") if chg else QColor("#242E3A"), 1.2))
-        p.setBrush(QColor("#10141A"))
+        p.setPen(QPen(QColor(t["accent3"]) if chg else QColor(t["border"]), 1.2))
+        p.setBrush(QColor(t["panel_bg"]))
         p.drawRoundedRect(pill, 6, 6)
 
         if chg:
-            fill_col = QColor("#38BDF8")
+            fill_col = QColor(t["accent3"])
         elif pct is not None and pct >= 50:
-            fill_col = QColor("#10B981")
+            fill_col = QColor(t["ok"])
         elif pct is not None and pct >= 20:
-            fill_col = QColor("#F59E0B")
+            fill_col = QColor(t["warn"])
         else:
-            fill_col = QColor("#EF4444")
+            fill_col = QColor(t["err"])
 
         # Battery body + terminal nub
         bx = pill_x + 8.0
         by, bw, bh = 24.0, 22.0, 12.0
-        p.setPen(QPen(QColor("#94A3B8"), 1.2))
+        p.setPen(QPen(QColor(t["muted"]), 1.2))
         p.setBrush(Qt.NoBrush)
         p.drawRoundedRect(QRectF(bx, by, bw, bh), 2.5, 2.5)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#94A3B8"))
+        p.setBrush(QColor(t["muted"]))
         p.drawRoundedRect(QRectF(bx + bw + 0.5, by + 3.5, 2.5, 5.0), 1.0, 1.0)
 
         fill_pct = pct if pct is not None else 60
@@ -1283,10 +1306,10 @@ class ControllerWidget(QWidget):
                 ]
             )
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#FACC15"))
+            p.setBrush(QColor(t["warn"]))
             p.drawPolygon(bolt)
 
-            p.setPen(QColor("#BAE6FD"))
+            p.setPen(QColor(t["accent3"]))
             p.setFont(QFont("JetBrains Mono", 8.0, QFont.Bold))
             chg_txt = f"{pct}% Cargando" if pct is not None else "Cargando"
             p.drawText(
@@ -1295,6 +1318,6 @@ class ControllerWidget(QWidget):
                 chg_txt,
             )
         else:
-            p.setPen(QColor("#E2E8F0"))
+            p.setPen(QColor(t["text_soft"]))
             p.setFont(QFont("JetBrains Mono", 8.5, QFont.Bold))
             p.drawText(QRectF(bx + bw + 6.0, 18.0, 44.0, 24.0), Qt.AlignCenter, f"{pct}%")

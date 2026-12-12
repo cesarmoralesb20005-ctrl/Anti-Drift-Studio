@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+import weakref
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import theme
 from ..evdev_reader import ControllerState
 from ..macros import (
     DEFAULT_MACROS_PATH,
@@ -73,7 +75,17 @@ class MacrosTabWidget(QWidget):
         self._preview_idx = 0
         self._preview_state: ControllerState | None = None
 
+        self._is_dirty = False
         self._build_ui()
+        tab_ref = weakref.ref(self)
+
+        def _on_theme(pal: dict[str, str]) -> None:
+            tab = tab_ref()
+            if tab is None:
+                raise RuntimeError("MacrosTabWidget deleted")
+            tab._apply_dirty_style(pal)
+
+        theme.on_change(_on_theme)
         self._reload_list(select_idx=0 if self._macros else -1)
         self._refresh_dirty_label()
 
@@ -826,15 +838,23 @@ class MacrosTabWidget(QWidget):
 
     def _refresh_dirty_label(self) -> None:
         dirty = self._macros != self._saved_macros
+        self._is_dirty = dirty
         if dirty:
             self._dirty_label.setText("Cambios sin aplicar")
-            self._dirty_label.setStyleSheet(
-                "color: #C59B57; font-weight: 600; font-size: 12px;"
-            )
+            self._dirty_label.setProperty("tone", "warn")
         else:
             self._dirty_label.setText("Todo guardado")
-            self._dirty_label.setStyleSheet("color: #639E7E; font-size: 12px;")
+            self._dirty_label.setProperty("tone", "ok")
+        self._apply_dirty_style(theme.current())
         self._btn_revert.setEnabled(dirty)
+
+    def _apply_dirty_style(self, pal: dict[str, str]) -> None:
+        dirty = getattr(self, "_is_dirty", False)
+        col = pal["warn"] if dirty else pal["ok"]
+        weight = " font-weight: 600;" if dirty else ""
+        self._dirty_label.setStyleSheet(f"color: {col};{weight} font-size: 12px;")
+        self._dirty_label.style().unpolish(self._dirty_label)
+        self._dirty_label.style().polish(self._dirty_label)
 
     def _on_revert(self) -> None:
         self._macros = [m.copy() for m in self._saved_macros]

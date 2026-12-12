@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import theme
 from ..service_ctrl import EQ_SERVICE_NAME, run_service_action
 from ..widgets.fit_scroll import FitWidthScrollArea
 from .mic_tab import MicConsoleTabWidget
@@ -225,32 +226,38 @@ class EqCurveWidget(QWidget):
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
+        pal = theme.current()
 
         outer = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
-        p.setPen(QPen(QColor("#1E2630"), 1.0))
-        p.setBrush(QColor("#07090C"))
+        p.setPen(QPen(QColor(pal["border"]), 1.0))
+        p.setBrush(QColor(pal["inset_bg"]))
         p.drawRoundedRect(outer, 8, 8)
 
         pr = self._plot_rect()
+        grid_col = QColor(pal["border"])
+        grid_col.setAlpha(175)
+        zero_col = QColor(pal["border_hover"])
+        muted_col = QColor(pal["muted"])
+
         # Horizontal dB grid
         p.setFont(QFont("JetBrains Mono", 8))
         for db in (12, 6, 0, -6, -12):
             y = self._db_to_y(float(db), pr)
             if db == 0:
-                p.setPen(QPen(QColor("#2E3A48"), 1.2))
+                p.setPen(QPen(zero_col, 1.2))
             else:
-                p.setPen(QPen(QColor("#151C24"), 1.0, Qt.DashLine))
+                p.setPen(QPen(grid_col, 1.0, Qt.DashLine))
             p.drawLine(QPointF(pr.left(), y), QPointF(pr.right(), y))
-            p.setPen(QColor("#64748B"))
+            p.setPen(muted_col)
             lbl = f"{db:+d}" if db != 0 else "0"
             p.drawText(QRectF(4.0, y - 8.0, 28.0, 16.0), Qt.AlignRight | Qt.AlignVCenter, lbl)
 
         # Vertical frequency grid
         for freq, lbl in zip(EQ_BAND_FREQS, EQ_BAND_LABELS):
             x = self._freq_to_x(float(freq), pr)
-            p.setPen(QPen(QColor("#151C24"), 1.0))
+            p.setPen(QPen(grid_col, 1.0))
             p.drawLine(QPointF(x, pr.top()), QPointF(x, pr.bottom()))
-            p.setPen(QColor("#64748B"))
+            p.setPen(muted_col)
             p.drawText(QRectF(x - 16.0, pr.bottom() + 4.0, 32.0, 14.0), Qt.AlignCenter, lbl)
 
         # Effective preamp headroom dashed indicator
@@ -259,12 +266,14 @@ class EqCurveWidget(QWidget):
         )
         if abs(eff_pre) >= 0.1:
             py = self._db_to_y(eff_pre, pr)
-            p.setPen(QPen(QColor(56, 189, 248, 120), 1.0, Qt.DotLine))
+            pre_col = QColor(pal["accent3"])
+            pre_col.setAlpha(155)
+            p.setPen(QPen(pre_col, 1.0, Qt.DotLine))
             p.drawLine(QPointF(pr.left(), py), QPointF(pr.right(), py))
 
         # Plot tonal shaping curve directly through the 10 band handles, while the
-        # dashed cyan line indicates effective anti-clipping/preamp headroom.
-        # Keep the band-shaping line visible (dashed amber when bypassed) so dots stay connected.
+        # dashed accent3 line indicates effective anti-clipping/preamp headroom.
+        # Keep the band-shaping line visible (dashed warn when bypassed) so dots stay connected.
         n_pts = 110
         freqs = [self._F_MIN * ((self._F_MAX / self._F_MIN) ** (i / (n_pts - 1))) for i in range(n_pts)]
         dbs = compute_eq_curve_db(
@@ -288,9 +297,9 @@ class EqCurveWidget(QWidget):
         fill_path.closeSubpath()
 
         live_color = (
-            QColor("#F59E0B")
+            QColor(pal["warn"])
             if self._bypass
-            else (QColor("#10B981") if self._active else QColor("#64748B"))
+            else (QColor(pal["accent_bright"]) if self._active else muted_col)
         )
         grad = QLinearGradient(0, pr.top(), 0, pr.bottom())
         grad.setColorAt(0.0, QColor(live_color.red(), live_color.green(), live_color.blue(), 85))
@@ -306,24 +315,33 @@ class EqCurveWidget(QWidget):
 
         if self._bypass:
             badge = QRectF(pr.left() + 6.0, pr.top() + 4.0, 276.0, 20.0)
-            p.setPen(QPen(QColor("#F59E0B"), 1.0))
-            p.setBrush(QColor("#451A03"))
+            warn_col = QColor(pal["warn"])
+            warn_tint = QColor(warn_col.red(), warn_col.green(), warn_col.blue(), 38)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(pal["inset_bg"]))
+            p.drawRoundedRect(badge, 5.0, 5.0)
+            p.setPen(QPen(warn_col, 1.0))
+            p.setBrush(warn_tint)
             p.drawRoundedRect(badge, 5.0, 5.0)
             p.setFont(QFont("Inter", 8, QFont.Bold))
-            p.setPen(QColor("#FDE68A"))
+            p.setPen(warn_col)
             p.drawText(badge, Qt.AlignCenter, "BYPASS A/B ACTIVO · Audio sin EQ/Estéreo")
 
         # Interactive control points
         pts = self._handle_points(pr)
+        glow_col = QColor(live_color.red(), live_color.green(), live_color.blue(), 70)
+        dot_active_col = QColor(pal["warn"]) if self._bypass else QColor(pal["accent"])
+        dot_idle_col = QColor(pal["panel_bg"])
+        hot_ring_col = QColor(pal["text"])
         for i, pt in enumerate(pts):
             is_hot = i in (self._hover_idx, self._drag_idx)
             r = 5.5 if is_hot else 4.0
             if is_hot:
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor(16, 185, 129, 65))
+                p.setBrush(glow_col)
                 p.drawEllipse(pt, 9.5, 9.5)
-            p.setPen(QPen(QColor("#E2E8F0") if is_hot else live_color, 1.5))
-            p.setBrush(QColor("#059669") if (is_hot or abs(self._bands[i]) >= 0.1) else QColor("#0E1319"))
+            p.setPen(QPen(hot_ring_col if is_hot else live_color, 1.5))
+            p.setBrush(dot_active_col if (is_hot or abs(self._bands[i]) >= 0.1) else dot_idle_col)
             p.drawEllipse(pt, r, r)
 
         hot = self._drag_idx if self._drag_idx >= 0 else self._hover_idx
@@ -335,10 +353,10 @@ class EqCurveWidget(QWidget):
             bx = max(pr.left(), min(pr.right() - bw, pt.x() - bw * 0.5))
             by = max(pr.top(), pt.y() - 28.0) if pt.y() > pr.top() + 30.0 else pt.y() + 12.0
             pill = QRectF(bx, by, bw, 19.0)
-            p.setPen(QPen(QColor("#10B981"), 1.0))
-            p.setBrush(QColor("#0D131A"))
+            p.setPen(QPen(QColor(pal["accent_bright"]), 1.0))
+            p.setBrush(QColor(pal["card_bg"]))
             p.drawRoundedRect(pill, 4, 4)
-            p.setPen(QColor("#F1F5F9"))
+            p.setPen(QColor(pal["text"]))
             p.drawText(pill, Qt.AlignCenter, tag)
 
 
@@ -477,6 +495,7 @@ class EqTabWidget(QWidget):
         self._start_background = start_background
         self._band_sliders: list[_DoubleClickResetSlider] = []
         self._band_val_labels: list[QLabel] = []
+        self._band_hz_labels: list[QLabel] = []
         self._active_sink_name: str = ""
         self._master_muted: bool = False
         self._app_rows: dict[int, tuple[QWidget, QPushButton, QLabel, QSlider, QLabel]] = {}
@@ -513,6 +532,8 @@ class EqTabWidget(QWidget):
 
         self._build_ui()
         self._apply_config_to_ui()
+        self._apply_theme_styles(theme.current())
+        theme.on_change(self._apply_theme_styles)
 
         if start_background:
             self._event_thread = _AudioEventThread(self)
@@ -687,9 +708,6 @@ class EqTabWidget(QWidget):
 
         self._vol_lbl = QLabel("100%")
         self._vol_lbl.setMinimumWidth(42)
-        self._vol_lbl.setStyleSheet(
-            "font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #10B981;"
-        )
         vol_row.addWidget(self._vol_lbl)
 
         vol_row.addWidget(QLabel("Balance:"))
@@ -771,9 +789,6 @@ class EqTabWidget(QWidget):
         pre_col.setSpacing(3)
         self._preamp_lbl = QLabel("0.0")
         self._preamp_lbl.setAlignment(Qt.AlignCenter)
-        self._preamp_lbl.setStyleSheet(
-            "font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 700; color: #38BDF8;"
-        )
         pre_col.addWidget(self._preamp_lbl)
 
         self._preamp_slider = _DoubleClickResetSlider(Qt.Vertical)
@@ -786,10 +801,9 @@ class EqTabWidget(QWidget):
         self._preamp_slider.reset_requested.connect(lambda: self._preamp_slider.setValue(0))
         pre_col.addWidget(self._preamp_slider, 1, Qt.AlignHCenter)
 
-        pre_tag = QLabel("Pre")
-        pre_tag.setAlignment(Qt.AlignCenter)
-        pre_tag.setStyleSheet("font-size: 10px; font-weight: 700; color: #94A3B8;")
-        pre_col.addWidget(pre_tag)
+        self._pre_tag_lbl = QLabel("Pre")
+        self._pre_tag_lbl.setAlignment(Qt.AlignCenter)
+        pre_col.addWidget(self._pre_tag_lbl)
 
         self._auto_preamp_chk = QCheckBox("Auto")
         self._auto_preamp_chk.setToolTip(
@@ -799,10 +813,9 @@ class EqTabWidget(QWidget):
         pre_col.addWidget(self._auto_preamp_chk, 0, Qt.AlignHCenter)
         faders_row.addLayout(pre_col)
 
-        sep = QFrame()
-        sep.setFrameShape(QFrame.VLine)
-        sep.setStyleSheet("color: #1E2630;")
-        faders_row.addWidget(sep)
+        self._faders_sep = QFrame()
+        self._faders_sep.setFrameShape(QFrame.VLine)
+        faders_row.addWidget(self._faders_sep)
 
         for idx, lbl_txt in enumerate(EQ_BAND_LABELS):
             col = QVBoxLayout()
@@ -810,9 +823,6 @@ class EqTabWidget(QWidget):
 
             val_lbl = QLabel("0.0")
             val_lbl.setAlignment(Qt.AlignCenter)
-            val_lbl.setStyleSheet(
-                "font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 700; color: #E2E8F0;"
-            )
             col.addWidget(val_lbl)
             self._band_val_labels.append(val_lbl)
 
@@ -829,10 +839,8 @@ class EqTabWidget(QWidget):
 
             hz_lbl = QLabel(lbl_txt)
             hz_lbl.setAlignment(Qt.AlignCenter)
-            hz_lbl.setStyleSheet(
-                "font-family: 'JetBrains Mono', monospace; font-size: 10px; color: #94A3B8;"
-            )
             col.addWidget(hz_lbl)
+            self._band_hz_labels.append(hz_lbl)
             faders_row.addLayout(col, 1)
 
         e_lay.addLayout(faders_row)
@@ -895,9 +903,6 @@ class EqTabWidget(QWidget):
         self._stereo_val_lbl = QLabel("50% · 10 ms")
         self._stereo_val_lbl.setMinimumWidth(145)
         self._stereo_val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self._stereo_val_lbl.setStyleSheet(
-            "font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #10B981;"
-        )
         st_sl_row.addWidget(self._stereo_val_lbl)
         s_lay.addLayout(st_sl_row)
 
@@ -929,9 +934,6 @@ class EqTabWidget(QWidget):
         self._surround_val_lbl = QLabel("50% · 3D")
         self._surround_val_lbl.setMinimumWidth(145)
         self._surround_val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self._surround_val_lbl.setStyleSheet(
-            "font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #38BDF8;"
-        )
         sr_sl_row.addWidget(self._surround_val_lbl)
         s_lay.addLayout(sr_sl_row)
 
@@ -956,9 +958,6 @@ class EqTabWidget(QWidget):
         self._surround_speed_lbl = QLabel("1.0x")
         self._surround_speed_lbl.setMinimumWidth(48)
         self._surround_speed_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self._surround_speed_lbl.setStyleSheet(
-            "font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #38BDF8;"
-        )
         sr_spd_row.addWidget(self._surround_speed_lbl)
 
         self._surround_mode_btns: dict[str, QPushButton] = {}
@@ -1082,12 +1081,51 @@ class EqTabWidget(QWidget):
         self._btn_enable.style().unpolish(self._btn_enable)
         self._btn_enable.style().polish(self._btn_enable)
 
+    def _apply_theme_styles(self, pal: dict[str, str] | None = None) -> None:
+        p = pal or theme.current()
+        self._vol_lbl.setStyleSheet(
+            f"font-family: 'JetBrains Mono', monospace; font-weight: 700; color: {p['ok']};"
+        )
+        self._preamp_lbl.setStyleSheet(
+            f"font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 700; color: {p['accent3']};"
+        )
+        self._pre_tag_lbl.setStyleSheet(
+            f"font-size: 10px; font-weight: 700; color: {p['muted']};"
+        )
+        self._faders_sep.setStyleSheet(f"color: {p['border']};")
+        val_css = (
+            f"font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 700; color: {p['text_soft']};"
+        )
+        for lbl in self._band_val_labels:
+            lbl.setStyleSheet(val_css)
+        hz_css = f"font-family: 'JetBrains Mono', monospace; font-size: 10px; color: {p['muted']};"
+        for lbl in self._band_hz_labels:
+            lbl.setStyleSheet(hz_css)
+        self._stereo_val_lbl.setStyleSheet(
+            f"font-family: 'JetBrains Mono', monospace; font-weight: 700; color: {p['ok']};"
+        )
+        accent3_css = (
+            f"font-family: 'JetBrains Mono', monospace; font-weight: 700; color: {p['accent3']};"
+        )
+        self._surround_val_lbl.setStyleSheet(accent3_css)
+        self._surround_speed_lbl.setStyleSheet(accent3_css)
+        app_pct_css = f"font-family: 'JetBrains Mono', monospace; color: {p['muted']};"
+        for _row_w, _btn_m, _name_lbl, _sl, pct_lbl in self._app_rows.values():
+            pct_lbl.setStyleSheet(app_pct_css)
+        for btn in (self._btn_enable, self._btn_stereo, self._btn_surround):
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+        self._update_bypass_button_style()
+        self._curve.update()
+
     def _update_bypass_button_style(self) -> None:
         bp = bool(self._config.bypass)
         if bp:
+            pal = theme.current()
             self._btn_bypass.setText("⚠ Bypass A/B ACTIVO")
             self._btn_bypass.setStyleSheet(
-                "background:#78350F; color:#FDE68A; border:1px solid #F59E0B;"
+                f"background:{theme.rgba(pal['warn'], 0.16)}; "
+                f"color:{pal['warn']}; border:1px solid {pal['warn']};"
             )
         else:
             self._btn_bypass.setText("Comparar (Bypass)")
@@ -1231,7 +1269,9 @@ class EqTabWidget(QWidget):
 
             pct_lbl = QLabel(f"{st.volume_pct}%")
             pct_lbl.setMinimumWidth(40)
-            pct_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; color: #94A3B8;")
+            pct_lbl.setStyleSheet(
+                f"font-family: 'JetBrains Mono', monospace; color: {theme.color('muted')};"
+            )
 
             def _on_app_vol(val: int, idx: int = st.index, lbl: QLabel = pct_lbl) -> None:
                 self._app_last_drag[idx] = time.monotonic()

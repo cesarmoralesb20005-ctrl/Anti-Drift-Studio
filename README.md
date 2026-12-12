@@ -46,6 +46,8 @@ O búscala en tu menú de aplicaciones como **Anti-Drift Studio**.
 Si la pestaña **Ajustes** muestra aviso sobre `/dev/uinput`:
 
 ```bash
+sudo modprobe uinput
+echo 'uinput' | sudo tee /etc/modules-load.d/antidrift-uinput.conf
 echo 'KERNEL=="uinput", MODE="0660", GROUP="input", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/99-antidrift-uinput.rules
 sudo usermod -aG input "$USER"
 sudo udevadm control --reload-rules && sudo udevadm trigger

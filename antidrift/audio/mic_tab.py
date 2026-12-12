@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import theme
 from ..service_ctrl import MIC_SERVICE_NAME, run_service_action
 from ..widgets.fit_scroll import FitWidthScrollArea
 from .mic_backend import (
@@ -64,7 +65,8 @@ class RotaryKnobWidget(QWidget):
         scale: float = 1.0,
         unit: str = "%",
         bipolar: bool = False,
-        accent: str = "#10B981",
+        accent: str | None = None,
+        accent_role: str | None = None,
         diameter: int = 74,
         parent: QWidget | None = None,
     ) -> None:
@@ -77,7 +79,15 @@ class RotaryKnobWidget(QWidget):
         self._scale = float(scale)
         self._unit = unit
         self._bipolar = bipolar
-        self._accent = QColor(accent)
+        if accent_role is not None:
+            self._accent_role: str | None = accent_role
+            self._accent: QColor | None = None
+        elif accent is not None:
+            self._accent_role = None
+            self._accent = QColor(accent)
+        else:
+            self._accent_role = "accent_bright"
+            self._accent = None
         self._diameter = int(diameter)
         self._dragging = False
         self._last_pos = QPointF(0.0, 0.0)
@@ -213,6 +223,8 @@ class RotaryKnobWidget(QWidget):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pal = theme.current()
+        enabled = self.isEnabled()
 
         w = float(self.width())
         cx, cy = self._dial_center()
@@ -222,7 +234,7 @@ class RotaryKnobWidget(QWidget):
         # Top title
         title_font = QFont("Inter", 8, QFont.Weight.Bold)
         painter.setFont(title_font)
-        painter.setPen(QColor("#CBD5E1") if self.isEnabled() else QColor("#64748B"))
+        painter.setPen(QColor(pal["text_soft"]) if enabled else QColor(pal["disabled"]))
         painter.drawText(QRectF(0, 0, w, 16), Qt.AlignmentFlag.AlignCenter, self._title.upper())
 
         # Sweeps: Qt angles are in 1/16 deg counter-clockwise from 3 o'clock.
@@ -232,12 +244,12 @@ class RotaryKnobWidget(QWidget):
         arc_rect = QRectF(cx - outer_r + 3.0, cy - outer_r + 3.0, (outer_r - 3.0) * 2.0, (outer_r - 3.0) * 2.0)
 
         # Base unlit ring track
-        track_pen = QPen(QColor("#1E293B"), 4.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        track_pen = QPen(QColor(pal["border"]), 4.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         painter.setPen(track_pen)
         painter.drawArc(arc_rect, round(start_deg * 16), round(full_sweep_deg * 16))
 
         # Tick marks around outer perimeter (V8S aesthetic)
-        tick_pen = QPen(QColor("#475569"), 1.4)
+        tick_pen = QPen(QColor(pal["border_hover"]) if enabled else QColor(pal["disabled"]), 1.4)
         painter.setPen(tick_pen)
         for i in range(11):
             t_deg = start_deg - (i / 10.0) * 270.0
@@ -248,7 +260,13 @@ class RotaryKnobWidget(QWidget):
 
         # Active illuminated LED arc
         ratio = self._ratio_for(self._val)
-        accent_col = self._accent if self.isEnabled() else QColor("#475569")
+        if self._accent_role is not None:
+            base_accent = QColor(pal.get(self._accent_role, pal["accent_bright"]))
+        elif self._accent is not None:
+            base_accent = self._accent
+        else:
+            base_accent = QColor(pal["accent_bright"])
+        accent_col = base_accent if enabled else QColor(pal["disabled"])
         arc_pen = QPen(accent_col, 4.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         painter.setPen(arc_pen)
         if self._bipolar:
@@ -260,21 +278,28 @@ class RotaryKnobWidget(QWidget):
             painter.drawArc(arc_rect, round(start_deg * 16), round(full_sweep_deg * ratio * 16))
 
         # Soft outer metallic shadow / rim
+        cap_hi = QColor(pal["knob_cap_hi"])
+        cap_lo = QColor(pal["knob_cap_lo"])
+        cap_mid = QColor(
+            (cap_hi.red() + cap_lo.red()) // 2,
+            (cap_hi.green() + cap_lo.green()) // 2,
+            (cap_hi.blue() + cap_lo.blue()) // 2,
+        )
         rim_grad = QRadialGradient(cx, cy - cap_r * 0.25, cap_r * 1.15)
-        rim_grad.setColorAt(0.0, QColor("#334155"))
-        rim_grad.setColorAt(0.85, QColor("#111827"))
-        rim_grad.setColorAt(1.0, QColor("#090D16"))
-        painter.setPen(QPen(QColor("#3B4758"), 1.2))
+        rim_grad.setColorAt(0.0, cap_hi)
+        rim_grad.setColorAt(0.85, cap_lo)
+        rim_grad.setColorAt(1.0, QColor(pal["inset_bg"]))
+        painter.setPen(QPen(QColor(pal["border_hover"]), 1.2))
         painter.setBrush(rim_grad)
         painter.drawEllipse(QPointF(cx, cy), cap_r + 2.0, cap_r + 2.0)
 
         # Brushed aluminum/dark V8S cap interior
         cap_grad = QConicalGradient(cx, cy, 45.0)
-        cap_grad.setColorAt(0.0, QColor("#1F2937"))
-        cap_grad.setColorAt(0.25, QColor("#2D3748"))
-        cap_grad.setColorAt(0.5, QColor("#18202C"))
-        cap_grad.setColorAt(0.75, QColor("#2B3544"))
-        cap_grad.setColorAt(1.0, QColor("#1F2937"))
+        cap_grad.setColorAt(0.0, cap_mid)
+        cap_grad.setColorAt(0.25, cap_hi)
+        cap_grad.setColorAt(0.5, cap_lo)
+        cap_grad.setColorAt(0.75, cap_hi)
+        cap_grad.setColorAt(1.0, cap_mid)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(cap_grad)
         painter.drawEllipse(QPointF(cx, cy), cap_r - 2.0, cap_r - 2.0)
@@ -284,14 +309,14 @@ class RotaryKnobWidget(QWidget):
         rad = math.radians(cur_deg)
         inner_pt = QPointF(cx + math.cos(rad) * (cap_r * 0.22), cy - math.sin(rad) * (cap_r * 0.22))
         outer_pt = QPointF(cx + math.cos(rad) * (cap_r * 0.80), cy - math.sin(rad) * (cap_r * 0.80))
-        ptr_pen = QPen(accent_col if self.isEnabled() else QColor("#64748B"), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        ptr_pen = QPen(accent_col if enabled else QColor(pal["disabled"]), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         painter.setPen(ptr_pen)
         painter.drawLine(inner_pt, outer_pt)
 
         # Bottom readout value pill
         val_font = QFont("JetBrains Mono", 8, QFont.Weight.Bold)
         painter.setFont(val_font)
-        painter.setPen(QColor("#F8FAFC") if self.isEnabled() else QColor("#64748B"))
+        painter.setPen(QColor(pal["text"]) if enabled else QColor(pal["disabled"]))
         painter.drawText(
             QRectF(0, cy + outer_r + 3.0, w, 18.0),
             Qt.AlignmentFlag.AlignCenter,
@@ -319,9 +344,10 @@ class _MicMeterBar(QWidget):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pal = theme.current()
         rect = QRectF(0.5, 2.0, self.width() - 1.0, self.height() - 4.0)
-        painter.setPen(QPen(QColor("#1E293B"), 1.0))
-        painter.setBrush(QColor("#090D16"))
+        painter.setPen(QPen(QColor(pal["border"]), 1.0))
+        painter.setBrush(QColor(pal["inset_bg"]))
         painter.drawRoundedRect(rect, 5.0, 5.0)
 
         segments = 24
@@ -335,13 +361,13 @@ class _MicMeterBar(QWidget):
             seg_rect = QRectF(x, rect.top() + 3.0, seg_w, rect.height() - 6.0)
             if i < lit_count:
                 if i < int(segments * 0.62):
-                    col = QColor("#10B981")
+                    col = QColor(pal["ok"])
                 elif i < int(segments * 0.85):
-                    col = QColor("#F59E0B")
+                    col = QColor(pal["warn"])
                 else:
-                    col = QColor("#F43F5E")
+                    col = QColor(pal["err"])
             else:
-                col = QColor("#1A2233")
+                col = QColor(pal["btn_bg"])
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(col)
             painter.drawRoundedRect(seg_rect, 1.5, 1.5)
@@ -450,6 +476,8 @@ class MicConsoleTabWidget(QWidget):
 
         self._build_ui()
         self._apply_config_to_ui()
+        self._apply_theme_styles(theme.current())
+        theme.on_change(self._apply_theme_styles)
 
         if start_background:
             QTimer.singleShot(300, self._initial_sync)
@@ -508,10 +536,9 @@ class MicConsoleTabWidget(QWidget):
         hdr.addWidget(title)
 
         self._status_pill = QLabel("Apagado")
-        self._status_pill.setStyleSheet(
-            "background:#1E293B; color:#94A3B8; padding:3px 10px; "
-            "border-radius:10px; font-size:11px; font-weight:700;"
-        )
+        self._status_pill.setObjectName("StatusPill")
+        self._status_pill.setProperty("tone", "muted")
+        self._status_pill.setStyleSheet("font-size:11px; font-weight:700;")
         hdr.addWidget(self._status_pill)
         self._btn_restart_mic_svc = QPushButton("↻ Servicio")
         self._btn_restart_mic_svc.setObjectName("MiniPill")
@@ -539,6 +566,7 @@ class MicConsoleTabWidget(QWidget):
         hdr.addWidget(self._mute_btn)
 
         self._enable_btn = QPushButton("Consola: APAGADA")
+        self._enable_btn.setObjectName("ProtectToggleOff")
         self._enable_btn.setCheckable(True)
         self._enable_btn.clicked.connect(self._on_enable_toggled)
         hdr.addWidget(self._enable_btn)
@@ -619,7 +647,8 @@ class MicConsoleTabWidget(QWidget):
         hw_row.addWidget(self._hw_vol_lbl)
 
         self._analog_echo_warn = QLabel("")
-        self._analog_echo_warn.setStyleSheet("color:#FBBF24; font-size:11px;")
+        self._analog_echo_warn.setProperty("tone", "warn")
+        self._analog_echo_warn.setStyleSheet("font-size:11px;")
         hw_row.addWidget(self._analog_echo_warn, 1)
         top_lay.addLayout(hw_row)
 
@@ -654,54 +683,52 @@ class MicConsoleTabWidget(QWidget):
         knobs_row.setSpacing(14)
 
         big_frame = QFrame()
-        big_frame.setStyleSheet(
-            "background:#0F172A; border:1px solid #1E293B; border-radius:12px; padding:8px;"
-        )
+        big_frame.setObjectName("InsetPanel")
         big_lay = QHBoxLayout(big_frame)
+        big_lay.setContentsMargins(10, 10, 10, 10)
         big_lay.setSpacing(12)
 
         self._knob_mic = RotaryKnobWidget(
-            "MIC", 0, 200, 100, scale=1.0, unit="%", accent="#10B981", diameter=98
+            "MIC", 0, 200, 100, scale=1.0, unit="%", accent_role="accent_bright", diameter=98
         )
         self._knob_echo = RotaryKnobWidget(
-            "ECHO", 0, 100, 0, scale=1.0, unit="%", accent="#A855F7", diameter=98
+            "ECHO", 0, 100, 0, scale=1.0, unit="%", accent_role="accent2", diameter=98
         )
         big_lay.addWidget(self._knob_mic)
         big_lay.addWidget(self._knob_echo)
         knobs_row.addWidget(big_frame)
 
         strip_frame = QFrame()
-        strip_frame.setStyleSheet(
-            "background:#0F172A; border:1px solid #1E293B; border-radius:12px; padding:8px;"
-        )
+        strip_frame.setObjectName("InsetPanel")
         strip_grid = QGridLayout(strip_frame)
+        strip_grid.setContentsMargins(10, 10, 10, 10)
         strip_grid.setSpacing(10)
 
         self._knob_treble = RotaryKnobWidget(
-            "TREBLE", -120, 120, 10, scale=0.1, unit="dB", bipolar=True, accent="#38BDF8", diameter=72
+            "TREBLE", -120, 120, 10, scale=0.1, unit="dB", bipolar=True, accent_role="accent3", diameter=72
         )
         self._knob_mid = RotaryKnobWidget(
-            "MID", -120, 120, 10, scale=0.1, unit="dB", bipolar=True, accent="#22D3EE", diameter=72
+            "MID", -120, 120, 10, scale=0.1, unit="dB", bipolar=True, accent_role="accent_bright", diameter=72
         )
         self._knob_bass = RotaryKnobWidget(
-            "BASS", -120, 120, 0, scale=0.1, unit="dB", bipolar=True, accent="#F59E0B", diameter=72
+            "BASS", -120, 120, 0, scale=0.1, unit="dB", bipolar=True, accent_role="warn", diameter=72
         )
         self._knob_record = RotaryKnobWidget(
-            "RECORD", 0, 150, 100, scale=1.0, unit="%", accent="#3B82F6", diameter=72
+            "RECORD", 0, 150, 100, scale=1.0, unit="%", accent_role="accent", diameter=72
         )
         self._knob_monitor = RotaryKnobWidget(
-            "MONITOR", 0, 100, 0, scale=1.0, unit="%", accent="#EC4899", diameter=72
+            "MONITOR", 0, 100, 0, scale=1.0, unit="%", accent_role="accent2", diameter=72
         )
         self._knob_comp = RotaryKnobWidget(
-            "COMP", 0, 100, 20, scale=1.0, unit="%", accent="#8B5CF6", diameter=72
+            "COMP", 0, 100, 20, scale=1.0, unit="%", accent_role="ok", diameter=72
         )
 
         # Symmetrical slot holds the active OBS Noise Suppressor knob (RNNoise VAD vs Speex dB)
         self._knob_rnnoise_vad = RotaryKnobWidget(
-            "RNNOISE VAD", 0, 95, 45, scale=1.0, unit="%", accent="#10B981", diameter=72
+            "RNNOISE VAD", 0, 95, 45, scale=1.0, unit="%", accent_role="ok", diameter=72
         )
         self._knob_speex = RotaryKnobWidget(
-            "OBS SPEEX", -60, 0, -30, scale=1.0, unit="dB", accent="#0EA5E9", diameter=72
+            "OBS SPEEX", -60, 0, -30, scale=1.0, unit="dB", accent_role="accent3", diameter=72
         )
         self._obs_nr_stack = QStackedWidget()
         self._obs_nr_stack.setFixedSize(self._knob_rnnoise_vad.size())
@@ -724,19 +751,19 @@ class MicConsoleTabWidget(QWidget):
 
         # Dedicated Puerta Antirruidos (OBS Hysteresis Noise Gate) knobs
         self._knob_gate_open = RotaryKnobWidget(
-            "ABRIR", -80, 0, -30, scale=1.0, unit="dB", accent="#14B8A6", diameter=70
+            "ABRIR", -80, 0, -30, scale=1.0, unit="dB", accent_role="ok", diameter=70
         )
         self._knob_gate_close = RotaryKnobWidget(
-            "CERRAR", -85, -2, -38, scale=1.0, unit="dB", accent="#06B6D4", diameter=70
+            "CERRAR", -85, -2, -38, scale=1.0, unit="dB", accent_role="accent3", diameter=70
         )
         self._knob_gate_attack = RotaryKnobWidget(
-            "ATAQUE", 1, 250, 20, scale=1.0, unit="ms", accent="#10B981", diameter=70
+            "ATAQUE", 1, 250, 20, scale=1.0, unit="ms", accent_role="accent_bright", diameter=70
         )
         self._knob_gate_hold = RotaryKnobWidget(
-            "RETENER", 0, 1000, 200, scale=1.0, unit="ms", accent="#3B82F6", diameter=70
+            "RETENER", 0, 1000, 200, scale=1.0, unit="ms", accent_role="accent", diameter=70
         )
         self._knob_gate_release = RotaryKnobWidget(
-            "LIBERAR", 5, 1000, 160, scale=1.0, unit="ms", accent="#6366F1", diameter=70
+            "LIBERAR", 5, 1000, 160, scale=1.0, unit="ms", accent_role="accent2", diameter=70
         )
 
         # Wire all knob signals
@@ -817,10 +844,9 @@ class MicConsoleTabWidget(QWidget):
         gate_lay.addLayout(gate_hdr)
 
         gate_strip = QFrame()
-        gate_strip.setStyleSheet(
-            "background:#0F172A; border:1px solid #1E293B; border-radius:12px; padding:8px;"
-        )
+        gate_strip.setObjectName("InsetPanel")
         gate_grid = QHBoxLayout(gate_strip)
+        gate_grid.setContentsMargins(10, 10, 10, 10)
         gate_grid.setSpacing(10)
         for g_knob in (
             self._knob_gate_open,
@@ -1134,19 +1160,26 @@ class MicConsoleTabWidget(QWidget):
     def _save_only(self) -> None:
         save_mic_config(self._config)
 
+    def _apply_theme_styles(self, pal: dict[str, str] | None = None) -> None:
+        p = pal or theme.current()
+        self._analog_echo_warn.setStyleSheet(f"color:{p['warn']}; font-size:11px;")
+        self._status_pill.style().unpolish(self._status_pill)
+        self._status_pill.style().polish(self._status_pill)
+        self._enable_btn.style().unpolish(self._enable_btn)
+        self._enable_btn.style().polish(self._enable_btn)
+        self._meter.update()
+        for knob in self._all_knobs:
+            knob.update()
+
     def _apply_backend_full(self) -> None:
         status: MicBackendStatus = start_or_update_mic(self._config)
         save_mic_config(self._config)
         self._backend_note.setText(status.message)
         if status.active:
             self._status_pill.setText("V8S ACTIVO")
-            self._status_pill.setStyleSheet(
-                "background:#064E3B; color:#34D399; padding:3px 10px; "
-                "border-radius:10px; font-size:11px; font-weight:700;"
-            )
+            self._status_pill.setProperty("tone", "ok")
         else:
             self._status_pill.setText("Apagado")
-            self._status_pill.setStyleSheet(
-                "background:#1E293B; color:#94A3B8; padding:3px 10px; "
-                "border-radius:10px; font-size:11px; font-weight:700;"
-            )
+            self._status_pill.setProperty("tone", "muted")
+        self._status_pill.style().unpolish(self._status_pill)
+        self._status_pill.style().polish(self._status_pill)

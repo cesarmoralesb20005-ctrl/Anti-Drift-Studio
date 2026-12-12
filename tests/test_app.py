@@ -291,6 +291,25 @@ class ServiceAndUiTests(unittest.TestCase):
         self.assertIsInstance(sdl_ok, bool)
         self.assertTrue(len(sdl_msg) > 0)
 
+        from antidrift.service_ctrl import ensure_sdl_ignore_device
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / "xbox-antidrift.conf"
+            env_file.write_text(
+                "SDL_GAMECONTROLLER_IGNORE_DEVICES=0x045E/0x02D1\n",
+                encoding="utf-8",
+            )
+            ok_missing, _ = check_sdl_ignore_env("054c:09cc", env_path=env_file)
+            self.assertFalse(ok_missing)
+
+            ok_fix, _ = ensure_sdl_ignore_device("054c:09cc", env_path=env_file)
+            self.assertTrue(ok_fix)
+            ok_sony, _ = check_sdl_ignore_env("054c:09cc", env_path=env_file)
+            self.assertTrue(ok_sony)
+            env_text = env_file.read_text(encoding="utf-8")
+            self.assertIn("SDL_GAMECONTROLLER_IGNORE_DEVICES=0x045E/0x02D1,0x054C/0x09CC", env_text)
+            self.assertIn("PROTON_DISABLE_HIDRAW=0x045E/0x02D1,0x054C/0x09CC", env_text)
+
     def test_app_autostart_desktop_toggle(self) -> None:
         from antidrift.service_ctrl import is_app_autostart_enabled, set_app_autostart
 
@@ -994,7 +1013,15 @@ class ClipsSubsystemTests(unittest.TestCase):
                     os.environ["XDG_CONFIG_HOME"] = old_xdg
 
     def test_distro_deps_detection(self) -> None:
-        from antidrift.deps import DistroInfo, build_distro_install_command, check_dependencies, detect_distro
+        from unittest import mock
+
+        from antidrift.deps import (
+            DistroInfo,
+            _check_system_pkgs,
+            build_distro_install_command,
+            check_dependencies,
+            detect_distro,
+        )
 
         d = detect_distro()
         self.assertNotEqual(d.pkg_manager, "")
@@ -1002,6 +1029,19 @@ class ClipsSubsystemTests(unittest.TestCase):
             build_distro_install_command(["gcc", "flatpak"], DistroInfo("arch", "Arch", "pacman")),
             ["pacman", "-S", "--needed", "--noconfirm", "gcc", "flatpak"],
         )
+        self.assertEqual(
+            build_distro_install_command(["gcc", "flatpak"], DistroInfo("cachyos", "CachyOS", "pacman")),
+            ["pacman", "-S", "--needed", "--noconfirm", "gcc", "flatpak"],
+        )
+        with (
+            mock.patch("antidrift.deps.shutil.which", side_effect=lambda cmd: "/usr/bin/pacman" if cmd == "pacman" else None),
+            mock.patch("antidrift.deps._pkg_installed_pacman", side_effect=lambda pkg: pkg != "speexdsp"),
+        ):
+            missing_pacman = _check_system_pkgs(
+                DistroInfo("cachyos", "CachyOS", "pacman"),
+                ["audio_tools"],
+            )
+        self.assertEqual(missing_pacman, ["speexdsp"])
         self.assertEqual(
             build_distro_install_command(["gcc", "flatpak"], DistroInfo("fedora", "Fedora", "dnf")),
             ["dnf", "install", "-y", "gcc", "flatpak"],
@@ -1268,6 +1308,34 @@ class SteeringWheelTests(unittest.TestCase):
         self.assertTrue(hm_t80.use_ds4_hid_btns)
         self.assertNotIn(310, er.DS4_HID_BUTTON_MAP)
         self.assertNotIn(311, er.DS4_HID_BUTTON_MAP)
+
+        # Sony DS4 / DualSense (hid-playstation): 307=BTN_NORTH (Triangle -> Y),
+        # 308=BTN_WEST (Square -> X), while virtual Xbox output keeps 307=X, 308=Y.
+        def _fake_ds4_ioctl(fd, req, buf):
+            if req == er.EVIOCGID:
+                import struct as _st
+
+                buf[:8] = _st.pack("4H", 0x0003, 0x054C, 0x09CC, 0x8111)
+                return 8
+            return _make_fake_ioctl(
+                {er.ABS_X, er.ABS_Y, er.ABS_Z, er.ABS_RX, er.ABS_RY, er.ABS_RZ, er.ABS_HAT0X},
+                {304, 305, 307, 308, 310, 311, 314, 315, 316, 317, 318},
+            )(fd, req, buf)
+
+        with (
+            patch.object(er.fcntl, "ioctl", side_effect=_fake_ds4_ioctl),
+            patch.object(er, "read_abs_info", return_value=(128, 0, 255)),
+        ):
+            hm_ds4 = er.probe_hardware_map(99, "Sony Computer Entertainment Wireless Controller")
+        self.assertFalse(hm_ds4.is_wheel)
+        self.assertFalse(hm_ds4.use_ds4_hid_btns)
+        self.assertTrue(hm_ds4.use_playstation_btns)
+        phys_map = er.button_map_for_hardware(hm_ds4, is_virtual=False)
+        virt_map = er.button_map_for_hardware(hm_ds4, is_virtual=True)
+        self.assertEqual(phys_map[307], "Y")
+        self.assertEqual(phys_map[308], "X")
+        self.assertEqual(virt_map[307], "X")
+        self.assertEqual(virt_map[308], "Y")
 
     def test_wheel_visualizer_simulator_and_main_window_controls(self) -> None:
         from PySide6.QtCore import QPointF, Qt
@@ -2288,6 +2356,52 @@ class GameSirExtraButtonsTests(unittest.TestCase):
                     "Xbox Wireless Controller", "045e:0b13", power_supply_root=ps_root
                 ),
                 (50, False),
+            )
+
+        # UPower D-Bus fallback for Bluetooth Xbox controllers lacking sysfs power_supply
+        from types import SimpleNamespace
+        from antidrift.evdev_reader import _query_upower_battery
+
+        fake_devices = [
+            "/org/freedesktop/UPower/devices/DisplayDevice",
+            "/org/freedesktop/UPower/devices/battery_BAT0",
+            "/org/freedesktop/UPower/devices/gaming_input_dev_AA_BB_CC_DD_EE_FF",
+        ]
+        fake_props = {
+            fake_devices[0]: {"PowerSupply": ("b", True), "Type": ("u", 0), "Percentage": ("d", 100.0)},
+            fake_devices[1]: {"PowerSupply": ("b", True), "Type": ("u", 2), "Percentage": ("d", 95.0)},
+            fake_devices[2]: {
+                "PowerSupply": ("b", False),
+                "IsPresent": ("b", True),
+                "Type": ("u", 12),
+                "Model": ("s", "Xbox Wireless Controller"),
+                "NativePath": ("s", "bluez/hci0/dev_AA_BB_CC_DD_EE_FF"),
+                "Serial": ("s", "AA:BB:CC:DD:EE:FF"),
+                "Percentage": ("d", 77.0),
+                "State": ("u", 2),
+            },
+        }
+
+        class _FakeConn:
+            def send_and_get_reply(self, msg, timeout=1.0):
+                if msg.header.fields.get(3) == "EnumerateDevices":
+                    return SimpleNamespace(body=(fake_devices,))
+                path = msg.header.fields.get(1)
+                return SimpleNamespace(body=(fake_props.get(path, {}),))
+
+            def close(self):
+                pass
+
+        with patch("jeepney.io.blocking.open_dbus_connection", return_value=_FakeConn()):
+            self.assertEqual(
+                _query_upower_battery("Xbox Wireless Controller", "045e:0b13"),
+                (77, False),
+            )
+            fake_props[fake_devices[2]]["State"] = ("u", 1)
+            fake_props[fake_devices[2]]["Percentage"] = ("d", 82.0)
+            self.assertEqual(
+                _query_upower_battery("Xbox Wireless Controller", "045e:0b13"),
+                (82, True),
             )
 
         assets = ensure_battery_sound_assets()

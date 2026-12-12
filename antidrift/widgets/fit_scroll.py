@@ -10,6 +10,8 @@ from PySide6.QtMultimedia import QVideoFrame
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QFrame, QScrollArea, QSizePolicy, QWidget
 
+from .. import theme
+
 APP_LOGO_SVG_PATH = Path(__file__).resolve().parent.parent.parent / "assets" / "antidrift-studio.svg"
 
 # Official b7. vector mark (based on b7software/b7/logos/b7.svg)
@@ -23,10 +25,13 @@ class GridRootWidget(QWidget):
     """Architectural carbon backdrop with subtle 36px engineering grid (b7software signature)."""
 
     def paintEvent(self, _event) -> None:
+        t = theme.current()
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor("#090B0E"))
+        p.fillRect(self.rect(), QColor(t["win_bg"]))
         step = 36
-        p.setPen(QPen(QColor(255, 255, 255, 8), 1.0))
+        grid_col = QColor(t["border"])
+        grid_col.setAlpha(75)
+        p.setPen(QPen(grid_col, 1.0))
         w = self.width()
         h = self.height()
         for x in range(0, w, step):
@@ -44,11 +49,12 @@ class B7MarkWidget(QWidget):
         self.setFixedSize(size, size)
 
     def paintEvent(self, _event) -> None:
+        t = theme.current()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         r = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
-        p.setPen(QPen(QColor("#1E2630"), 1.0))
-        p.setBrush(QColor("#0D1116"))
+        p.setPen(QPen(QColor(t["border"]), 1.0))
+        p.setBrush(QColor(t["inset_bg"]))
         p.drawRoundedRect(r, 7.0, 7.0)
         inner = r.adjusted(5.0, 5.0, -5.0, -5.0)
         self._renderer.render(p, inner)
@@ -56,12 +62,13 @@ class B7MarkWidget(QWidget):
 
 def build_b7_badge_icon() -> QIcon:
     """Paint the crisp b7software geometric badge icon."""
+    t = theme.current()
     pm = QPixmap(64, 64)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing, True)
-    p.setPen(QPen(QColor("#1E2630"), 2.0))
-    p.setBrush(QColor("#090B0E"))
+    p.setPen(QPen(QColor(t["border"]), 2.0))
+    p.setBrush(QColor(t["win_bg"]))
     p.drawRoundedRect(QRectF(4, 4, 56, 56), 11, 11)
     QSvgRenderer(QByteArray(B7_MARK_SVG)).render(p, QRectF(12, 12, 40, 40))
     p.end()
@@ -106,9 +113,10 @@ class AppLogoWidget(QWidget):
         if self._has_official:
             self._renderer.render(p, QRectF(0.0, 0.0, self.width(), self.height()))
             return
+        t = theme.current()
         r = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
-        p.setPen(QPen(QColor("#1E2630"), 1.0))
-        p.setBrush(QColor("#0D1116"))
+        p.setPen(QPen(QColor(t["border"]), 1.0))
+        p.setBrush(QColor(t["inset_bg"]))
         p.drawRoundedRect(r, 7.0, 7.0)
         self._renderer.render(p, r.adjusted(5.0, 5.0, -5.0, -5.0))
 
@@ -163,6 +171,7 @@ class FrameVideoCanvas(QWidget):
         return QSize(240, 150)
 
     def paintEvent(self, _event) -> None:
+        t = theme.current()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
@@ -172,7 +181,7 @@ class FrameVideoCanvas(QWidget):
         clip.addRoundedRect(rect, 6.0, 6.0)
         p.setClipPath(clip)
 
-        p.fillRect(rect, QColor("#07090C"))
+        p.fillRect(rect, QColor(t["inset_bg"]))
 
         if self._image is not None and not self._image.isNull():
             scaled = self._image.scaled(
@@ -184,11 +193,11 @@ class FrameVideoCanvas(QWidget):
             y = (self.height() - scaled.height()) * 0.5
             p.drawImage(int(x), int(y), scaled)
         else:
-            p.setPen(QColor("#64748B"))
+            p.setPen(QColor(t["muted"]))
             p.setFont(QFont("JetBrains Mono", 9, QFont.Medium))
             p.drawText(rect, Qt.AlignCenter, "VISTA PREVIA // CLIP")
 
         p.setClipping(False)
-        p.setPen(QPen(QColor("#1E2630"), 1.0))
+        p.setPen(QPen(QColor(t["border"]), 1.0))
         p.setBrush(Qt.NoBrush)
         p.drawRoundedRect(rect, 6.0, 6.0)

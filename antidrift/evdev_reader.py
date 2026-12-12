@@ -64,6 +64,7 @@ BTN_DPAD_RIGHT = 547
 
 EVIOCGABS_BASE = 0x80184540
 KEY_BUF_LEN = 96
+EVIOCGID = 0x80084502
 EVIOCGNAME_256 = 0x80004506 | (256 << 16)
 EVIOCGKEY_96 = 0x80004518 | (KEY_BUF_LEN << 16)
 EVIOCGBIT_KEY_96 = 0x80004521 | (KEY_BUF_LEN << 16)
@@ -86,6 +87,14 @@ BUTTON_CODE_MAP: dict[int, str] = {
     316: "GUIDE",
     317: "LS",
     318: "RS",
+}
+
+# hid-playstation / hid-sony report Triangle on BTN_NORTH (307) and Square on BTN_WEST (308);
+# Xbox xpad/uinput place X (left) on 307 and Y (top) on 308.
+PLAYSTATION_BUTTON_MAP: dict[int, str] = {
+    **BUTTON_CODE_MAP,
+    307: "Y",
+    308: "X",
 }
 
 GENERIC_JOY_BUTTON_MAP: dict[int, str] = {
@@ -155,6 +164,7 @@ class HardwareAxisMap:
     handbrake_code: int = -1
     use_generic_joy_btns: bool = False
     use_ds4_hid_btns: bool = False
+    use_playstation_btns: bool = False
     use_dpad_btns: bool = False
     wheel_use_gear_shifters: bool = False
 
@@ -834,6 +844,27 @@ def probe_hardware_map(fd: int, device_name: str = "") -> HardwareAxisMap:
 
     if not _bit_set(key_bits, BTN_SOUTH) and _bit_set(key_bits, BTN_TRIGGER):
         hm.use_generic_joy_btns = True
+    vid = 0
+    try:
+        gid_buf = bytearray(8)
+        fcntl.ioctl(fd, EVIOCGID, gid_buf)
+        vid = int(struct.unpack("4H", gid_buf)[1])
+    except OSError:
+        vid = 0
+    is_sony_pad = vid == 0x054C or (
+        vid == 0 and detect_controller_family(name, None) == "playstation"
+    )
+    if (
+        not hm.is_wheel
+        and not hm.use_ds4_hid_btns
+        and not hm.use_generic_joy_btns
+        and is_sony_pad
+        and _bit_set(key_bits, BTN_SOUTH)
+        and _bit_set(key_bits, 305)
+        and _bit_set(key_bits, 307)
+        and _bit_set(key_bits, 308)
+    ):
+        hm.use_playstation_btns = True
     if not _bit_set(abs_bits, ABS_HAT0X) and _bit_set(key_bits, BTN_DPAD_UP):
         hm.use_dpad_btns = True
 
@@ -922,6 +953,99 @@ def _query_gamesir_battery_hidraw(vid: str) -> tuple[int | None, bool]:
     return None, False
 
 
+def _query_upower_battery(name: str = "", vid_pid: str = "") -> tuple[int | None, bool]:
+    """Query UPower over D-Bus (jeepney) for Bluetooth/HID gaming-input battery telemetry."""
+    try:
+        from jeepney import DBusAddress, new_method_call
+        from jeepney.io.blocking import open_dbus_connection
+    except Exception:
+        return None, False
+
+    conn = None
+    try:
+        conn = open_dbus_connection(bus="SYSTEM")
+        upower = DBusAddress(
+            "/org/freedesktop/UPower",
+            bus_name="org.freedesktop.UPower",
+            interface="org.freedesktop.UPower",
+        )
+        reply = conn.send_and_get_reply(new_method_call(upower, "EnumerateDevices"), timeout=1.0)
+        devs = reply.body[0] if reply.body else []
+
+        low_name = (name or "").lower()
+        vid = vid_pid.split(":")[0].lower() if vid_pid else ""
+        tokens = [
+            t
+            for t in (
+                "xbox",
+                "xpadneo",
+                "microsoft",
+                "sony",
+                "dualsense",
+                "dualshock",
+                "nintendo",
+                "pro controller",
+                "switch",
+                "gamesir",
+                "8bitdo",
+            )
+            if t in low_name
+        ]
+        fallback: tuple[int, bool] | None = None
+
+        for path in devs:
+            props_addr = DBusAddress(
+                path,
+                bus_name="org.freedesktop.UPower",
+                interface="org.freedesktop.DBus.Properties",
+            )
+            p_reply = conn.send_and_get_reply(
+                new_method_call(props_addr, "GetAll", "s", ("org.freedesktop.UPower.Device",)),
+                timeout=1.0,
+            )
+            raw = p_reply.body[0] if p_reply.body else {}
+            props = {
+                k: (v[1] if isinstance(v, (tuple, list)) and len(v) >= 2 else v)
+                for k, v in raw.items()
+            }
+
+            if props.get("PowerSupply", False):
+                continue
+            if not props.get("IsPresent", True):
+                continue
+            dev_type = int(props.get("Type", 0))
+            if dev_type != 12 and "gaming_input" not in str(path).lower():
+                continue
+
+            pct_raw = props.get("Percentage")
+            if pct_raw is None:
+                continue
+            pct = max(0, min(100, int(round(float(pct_raw)))))
+            state_val = int(props.get("State", 0))
+            charging = state_val == 1
+
+            hay = (
+                " ".join(str(props.get(k, "")).lower() for k in ("Model", "NativePath", "Serial"))
+                + f" {str(path).lower()}"
+            )
+            if (low_name and low_name in hay) or (vid and vid in hay) or any(t in hay for t in tokens):
+                return pct, charging
+            if fallback is None:
+                fallback = (pct, charging)
+
+        if fallback is not None:
+            return fallback
+    except Exception:
+        return None, False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return None, False
+
+
 _CAPACITY_LEVEL_PCT: dict[str, int] = {
     "full": 100,
     "high": 75,
@@ -936,7 +1060,7 @@ def read_controller_battery(
     vid_pid: str = "",
     power_supply_root: Path | None = None,
 ) -> tuple[int | None, bool]:
-    """Return (battery_percent, is_charging) from sysfs power_supply or GameSir HID."""
+    """Return (battery_percent, is_charging) from GameSir HID, sysfs power_supply, or UPower."""
     vid = vid_pid.split(":")[0].lower() if vid_pid else ""
     if power_supply_root is None and (vid == "3537" or "gamesir" in (name or "").lower()):
         lvl, chg = _query_gamesir_battery_hidraw("3537")
@@ -944,43 +1068,46 @@ def read_controller_battery(
             return lvl, chg
 
     ps_root = power_supply_root or Path("/sys/class/power_supply")
-    if not ps_root.exists():
-        return None, False
-
     low_name = (name or "").lower()
     tokens = [t for t in ("xbox", "xpadneo", "microsoft", "sony", "dualsense", "dualshock", "nintendo", "pro controller", "switch") if t in low_name]
     fallback: tuple[int, bool] | None = None
 
-    for entry in sorted(ps_root.iterdir()):
-        scope = _read_sys_text(entry / "scope").lower()
-        ptype = _read_sys_text(entry / "type").lower()
-        present = _read_sys_text(entry / "present")
-        if ptype != "battery" or (scope and scope != "device") or present == "0":
-            continue
-        status = _read_sys_text(entry / "status").lower()
-        charging = status == "charging"
+    if ps_root.exists():
+        for entry in sorted(ps_root.iterdir()):
+            scope = _read_sys_text(entry / "scope").lower()
+            ptype = _read_sys_text(entry / "type").lower()
+            present = _read_sys_text(entry / "present")
+            if ptype != "battery" or (scope and scope != "device") or present == "0":
+                continue
+            status = _read_sys_text(entry / "status").lower()
+            charging = status == "charging"
 
-        pct: int | None = None
-        cap_txt = _read_sys_text(entry / "capacity")
-        if cap_txt.isdigit():
-            pct = max(0, min(100, int(cap_txt)))
-        else:
-            lvl_txt = _read_sys_text(entry / "capacity_level").lower()
-            if lvl_txt in _CAPACITY_LEVEL_PCT:
-                pct = _CAPACITY_LEVEL_PCT[lvl_txt]
-            elif status == "full":
-                pct = 100
-        if pct is None:
-            continue
+            pct: int | None = None
+            cap_txt = _read_sys_text(entry / "capacity")
+            if cap_txt.isdigit():
+                pct = max(0, min(100, int(cap_txt)))
+            else:
+                lvl_txt = _read_sys_text(entry / "capacity_level").lower()
+                if lvl_txt in _CAPACITY_LEVEL_PCT:
+                    pct = _CAPACITY_LEVEL_PCT[lvl_txt]
+                elif status == "full":
+                    pct = 100
+            if pct is None:
+                continue
 
-        model = _read_sys_text(entry / "model_name").lower()
-        ename = entry.name.lower()
-        uevent = _read_sys_text(entry / "uevent").lower()
-        hay = f"{ename} {model} {uevent}"
-        if (vid and vid in hay) or any(t in hay for t in tokens):
-            return pct, charging
-        if fallback is None:
-            fallback = (pct, charging)
+            model = _read_sys_text(entry / "model_name").lower()
+            ename = entry.name.lower()
+            uevent = _read_sys_text(entry / "uevent").lower()
+            hay = f"{ename} {model} {uevent}"
+            if (vid and vid in hay) or any(t in hay for t in tokens):
+                return pct, charging
+            if fallback is None:
+                fallback = (pct, charging)
+
+    if power_supply_root is None:
+        up_lvl, up_chg = _query_upower_battery(name=name, vid_pid=vid_pid)
+        if up_lvl is not None or up_chg:
+            return up_lvl, up_chg
 
     if fallback is not None:
         return fallback
@@ -1004,11 +1131,31 @@ def read_raw_pressed_codes(fd: int) -> set[int]:
     return pressed
 
 
-def read_key_states(fd: int) -> dict[str, bool]:
+def button_map_for_hardware(
+    hm: HardwareAxisMap | None, is_virtual: bool = True
+) -> dict[int, str]:
+    """Select Linux EV_KEY -> Xbox logical button map for physical or virtual evdev."""
+    if is_virtual or hm is None:
+        return BUTTON_CODE_MAP
+    if hm.use_ds4_hid_btns:
+        return DS4_HID_BUTTON_MAP
+    if hm.use_generic_joy_btns:
+        return GENERIC_JOY_BUTTON_MAP
+    if hm.use_playstation_btns:
+        return PLAYSTATION_BUTTON_MAP
+    return BUTTON_CODE_MAP
+
+
+def read_key_states(
+    fd: int,
+    hm: HardwareAxisMap | None = None,
+    is_virtual: bool = True,
+) -> dict[str, bool]:
     """Query initial pressed state of mapped controller buttons via EVIOCGKEY."""
     buttons = empty_buttons()
     pressed = read_raw_pressed_codes(fd)
-    for code, name in BUTTON_CODE_MAP.items():
+    btn_map = button_map_for_hardware(hm, is_virtual=is_virtual)
+    for code, name in btn_map.items():
         buttons[name] = code in pressed
     return buttons
 
@@ -1149,12 +1296,7 @@ class ControllerReaderThread(QThread):
                 else None
             )
             if name is None:
-                if not is_virtual and hm.use_ds4_hid_btns:
-                    name = DS4_HID_BUTTON_MAP.get(ev_code)
-                elif not is_virtual and hm.use_generic_joy_btns:
-                    name = GENERIC_JOY_BUTTON_MAP.get(ev_code)
-                else:
-                    name = BUTTON_CODE_MAP.get(ev_code)
+                name = button_map_for_hardware(hm, is_virtual=is_virtual).get(ev_code)
             if name is not None:
                 state.buttons[name] = bool(ev_val)
             return
@@ -1357,7 +1499,9 @@ class ControllerReaderThread(QThread):
                                     f"Sin permiso para leer {stream_path}"
                                 )
                             else:
-                                state.buttons = read_key_states(stream_fd)
+                                state.buttons = read_key_states(
+                                    stream_fd, hm, is_virtual=stream_is_virtual
+                                )
                                 self._sync_abs_from_fd(
                                     stream_fd,
                                     hm,
@@ -1530,15 +1674,7 @@ class ControllerReaderThread(QThread):
                             and (now - last_virtual_event_at > 0.25)
                         )
                         if state.mode == "direct" or virtual_stalled:
-                            btn_map = (
-                                DS4_HID_BUTTON_MAP
-                                if hm.use_ds4_hid_btns
-                                else (
-                                    GENERIC_JOY_BUTTON_MAP
-                                    if hm.use_generic_joy_btns
-                                    else BUTTON_CODE_MAP
-                                )
-                            )
+                            btn_map = button_map_for_hardware(hm, is_virtual=False)
                             raw_btns = empty_buttons()
                             for code, bname in btn_map.items():
                                 if code in cur_pressed:

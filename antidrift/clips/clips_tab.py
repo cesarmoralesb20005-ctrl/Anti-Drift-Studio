@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import time
+import weakref
 from pathlib import Path
 
 from PySide6.QtCore import QTimer, Qt, QUrl, Signal
@@ -34,6 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import theme
 from ..evdev_reader import ControllerState
 from ..widgets.fit_scroll import FitWidthScrollArea, FrameVideoCanvas
 from .clips_config import (
@@ -139,7 +141,17 @@ class ClipsTabWidget(QWidget):
             self._hotkey_thread.backend_status.connect(self._on_hotkey_status)
             self._hotkey_thread.start()
 
+        self._feedback_level = "muted"
         self._build_ui()
+        tab_ref = weakref.ref(self)
+
+        def _on_theme(pal: dict[str, str]) -> None:
+            tab = tab_ref()
+            if tab is None:
+                raise RuntimeError("ClipsTabWidget deleted")
+            tab._apply_feedback_style(pal)
+
+        theme.on_change(_on_theme)
         self._setup_local_shortcut()
         self._populate_devices()
         self._apply_config_to_ui()
@@ -397,7 +409,8 @@ class ClipsTabWidget(QWidget):
         self._rec_status_lbl = QLabel("Replay apagado")
         self._rec_status_lbl.setWordWrap(True)
         self._rec_status_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self._rec_status_lbl.setObjectName("MutedNote")
+        self._rec_status_lbl.setProperty("tone", "muted")
+        self._apply_feedback_style(theme.current())
         r3.addWidget(self._rec_status_lbl, 1)
 
         self._btn_install_gsr = QPushButton("Instalar motor (Flatpak)")
@@ -766,16 +779,20 @@ class ClipsTabWidget(QWidget):
         self._btn_dl_model.setVisible(missing_model)
 
     def _set_feedback(self, text: str, level: str = "muted") -> None:
-        colors = {
-            "muted": "#94A3B8",
-            "ok": "#34D399",
-            "warn": "#FBBF24",
-            "err": "#F87171",
-        }
-        self._rec_status_lbl.setStyleSheet(
-            f"color: {colors.get(level, '#94A3B8')}; font-weight: {'600' if level != 'muted' else '400'};"
-        )
+        self._feedback_level = level if level in ("muted", "ok", "warn", "err") else "muted"
+        self._rec_status_lbl.setProperty("tone", self._feedback_level)
+        self._apply_feedback_style(theme.current())
         self._rec_status_lbl.setText(text)
+
+    def _apply_feedback_style(self, pal: dict[str, str]) -> None:
+        level = getattr(self, "_feedback_level", "muted")
+        col = pal.get(level, pal["muted"])
+        weight = "600" if level != "muted" else "400"
+        self._rec_status_lbl.setStyleSheet(
+            f"color: {col}; font-weight: {weight}; font-size: 12px;"
+        )
+        self._rec_status_lbl.style().unpolish(self._rec_status_lbl)
+        self._rec_status_lbl.style().polish(self._rec_status_lbl)
 
     def _on_restart_clips_service(self) -> None:
         self._set_feedback("Reiniciando servicio de Clips y Voz...", "warn")

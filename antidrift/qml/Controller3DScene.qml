@@ -62,16 +62,42 @@ Item {
 
     property string bgHex: "#080B0F"
     property string accentHex: "#10B981"
+    property string accentBrightHex: "#34D399"
+    property string okHex: "#10B981"
+    property string warnHex: "#F59E0B"
+    property string errHex: "#F43F5E"
+    property string textHex: "#F8FAFC"
+    property string mutedHex: "#94A3B8"
+    property string panelHex: "#0C1117"
+    property string borderHex: "#1E293B"
 
-    onBgHexChanged: {
+    function _rgba(hexStr, alpha) {
+        var c = Qt.color(hexStr)
+        return "rgba(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255) + "," + Math.round(c.b * 255) + "," + alpha + ")"
+    }
+
+    function _repaintThemeCanvases() {
         if (typeof studioBackdropCanvas !== "undefined") studioBackdropCanvas.requestPaint()
         if (typeof esdMatCanvas !== "undefined") esdMatCanvas.requestPaint()
+        if (typeof leaderCanvas !== "undefined" && gunsmithMode) leaderCanvas.requestPaint()
+        if (typeof b7IntroGridCanvas !== "undefined") b7IntroGridCanvas.requestPaint()
+        if (typeof b7LogoCanvas !== "undefined") b7LogoCanvas.requestPaint()
+        _requestHoloRepaint()
     }
+
+    onBgHexChanged: _repaintThemeCanvases()
     onAccentHexChanged: {
-        if (typeof studioBackdropCanvas !== "undefined") studioBackdropCanvas.requestPaint()
-        if (typeof esdMatCanvas !== "undefined") esdMatCanvas.requestPaint()
         _syncWorkshopAccent()
+        _repaintThemeCanvases()
     }
+    onAccentBrightHexChanged: _repaintThemeCanvases()
+    onOkHexChanged: _repaintThemeCanvases()
+    onWarnHexChanged: _repaintThemeCanvases()
+    onErrHexChanged: _repaintThemeCanvases()
+    onTextHexChanged: _repaintThemeCanvases()
+    onMutedHexChanged: _repaintThemeCanvases()
+    onPanelHexChanged: _repaintThemeCanvases()
+    onBorderHexChanged: _repaintThemeCanvases()
 
     // Orbit camera state (drag to rotate 360, wheel to zoom, double-click to reset)
     // True perpendicular Frontal default (-11 deg elevation matches controller faceplate angle so underside stays hidden).
@@ -691,21 +717,21 @@ Item {
         var sx = w * 0.5
         var sy = h * 0.5
 
-        var accent = "#10B981"
-        var bright = "#34D399"
-        var glowSoft = "rgba(16, 185, 129, 0.28)"
+        var accent = sceneRoot.okHex
+        var bright = Qt.lighter(Qt.color(sceneRoot.okHex), 1.22).toString()
+        var glowSoft = sceneRoot._rgba(sceneRoot.okHex, 0.28)
         if (charging) {
             accent = "#38BDF8"
             bright = "#BAE6FD"
             glowSoft = "rgba(56, 189, 248, 0.30)"
         } else if (pct >= 0 && pct < 20) {
-            accent = "#F43F5E"
-            bright = "#FDA4AF"
-            glowSoft = "rgba(244, 63, 94, 0.30)"
+            accent = sceneRoot.errHex
+            bright = Qt.lighter(Qt.color(sceneRoot.errHex), 1.28).toString()
+            glowSoft = sceneRoot._rgba(sceneRoot.errHex, 0.30)
         } else if (pct >= 0 && pct < 50) {
-            accent = "#F59E0B"
-            bright = "#FDE68A"
-            glowSoft = "rgba(245, 158, 11, 0.28)"
+            accent = sceneRoot.warnHex
+            bright = Qt.lighter(Qt.color(sceneRoot.warnHex), 1.28).toString()
+            glowSoft = sceneRoot._rgba(sceneRoot.warnHex, 0.28)
         }
 
         var fillPct = pct >= 0 ? pct : 60
@@ -713,7 +739,7 @@ Item {
         // Soft holographic halo behind the horizontal AA cylinder
         var aura = ctx.createRadialGradient(sx, sy, 14, sx, sy, w * 0.46)
         aura.addColorStop(0.0, glowSoft)
-        aura.addColorStop(0.65, "rgba(7, 11, 17, 0.18)")
+        aura.addColorStop(0.65, sceneRoot._rgba(sceneRoot.panelHex, 0.18))
         aura.addColorStop(1.0, "rgba(0, 0, 0, 0.0)")
         ctx.fillStyle = aura
         ctx.beginPath()
@@ -731,7 +757,7 @@ Item {
         var nh = 34
         var nx = bx + bw - 2
         var ny = sy - 4 - nh * 0.5
-        ctx.fillStyle = "rgba(15, 23, 36, 0.85)"
+        ctx.fillStyle = sceneRoot._rgba(sceneRoot.panelHex, 0.85)
         ctx.strokeStyle = bright
         ctx.lineWidth = 2.2
         ctx.beginPath()
@@ -744,7 +770,7 @@ Item {
         ctx.fillRect(nx + nw - 6, ny + 7, 3, nh - 14)
 
         // Outer glowing horizontal AA glass body
-        ctx.fillStyle = "rgba(7, 11, 17, 0.70)"
+        ctx.fillStyle = sceneRoot._rgba(sceneRoot.bgHex, 0.72)
         ctx.strokeStyle = accent
         ctx.lineWidth = 2.6
         ctx.beginPath()
@@ -753,7 +779,7 @@ Item {
         ctx.stroke()
 
         // Left (-) & Right (+) metallic/holographic AA end shoulder bands
-        ctx.fillStyle = "rgba(148, 163, 184, 0.14)"
+        ctx.fillStyle = sceneRoot._rgba(sceneRoot.mutedHex, 0.14)
         ctx.fillRect(bx + 6, by + 3, 18, bh - 6)
         ctx.fillRect(bx + bw - 24, by + 3, 18, bh - 6)
 
@@ -778,7 +804,7 @@ Item {
                 cGrad.addColorStop(1.0, accent)
                 ctx.fillStyle = cGrad
             } else {
-                ctx.fillStyle = "rgba(148, 163, 184, 0.14)"
+                ctx.fillStyle = sceneRoot._rgba(sceneRoot.mutedHex, 0.14)
             }
             ctx.beginPath()
             ctx.roundedRect(segX, innerY, segW, innerH, 4, 4)
@@ -786,7 +812,7 @@ Item {
         }
 
         // Subtle holographic scanlines across the AA cylinder
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.05)"
+        ctx.strokeStyle = sceneRoot._rgba(sceneRoot.textHex, 0.05)
         ctx.lineWidth = 1.0
         for (var ly = by + 9; ly < by + bh - 7; ly += 6) {
             ctx.beginPath()
@@ -796,7 +822,7 @@ Item {
         }
 
         // Specular horizontal highlight along top edge of AA glass cylinder
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.20)"
+        ctx.strokeStyle = sceneRoot._rgba(sceneRoot.textHex, 0.20)
         ctx.lineWidth = 2.0
         ctx.beginPath()
         ctx.moveTo(bx + 18, by + 6)
@@ -806,8 +832,8 @@ Item {
         // Dark translucent badge pill centered over cells so % readout pops with crystal contrast
         var cxMid = bx + bw * 0.5
         var cyMid = by + bh * 0.5
-        ctx.fillStyle = "rgba(6, 10, 16, 0.82)"
-        ctx.strokeStyle = "rgba(248, 250, 252, 0.24)"
+        ctx.fillStyle = sceneRoot._rgba(sceneRoot.bgHex, 0.84)
+        ctx.strokeStyle = sceneRoot._rgba(sceneRoot.textHex, 0.24)
         ctx.lineWidth = 1.2
         ctx.beginPath()
         ctx.roundedRect(cxMid - 34, cyMid - 16, 68, 32, 8, 8)
@@ -815,7 +841,7 @@ Item {
         ctx.stroke()
 
         // Percentage readout inside AA battery
-        ctx.fillStyle = "#F8FAFC"
+        ctx.fillStyle = sceneRoot.textHex
         ctx.font = "bold 21px 'JetBrains Mono', monospace"
         ctx.textAlign = "center"
         ctx.textBaseline = "middle"
@@ -829,7 +855,7 @@ Item {
             var lx = bx + bw - 15
             var lyc = cyMid
             ctx.fillStyle = "#FACC15"
-            ctx.strokeStyle = "#0F172A"
+            ctx.strokeStyle = sceneRoot.bgHex
             ctx.lineWidth = 1.4
             ctx.beginPath()
             ctx.moveTo(lx + 2, lyc - 8)
@@ -857,20 +883,20 @@ Item {
     function _drawStickHologram(ctx, sx, sy, radius, rawX, rawY, cleanX, cleanY, cX, cY, dzVal, outerComp, mode, isSel) {
         ctx.save()
 
-        ctx.fillStyle = isSel ? "rgba(16, 185, 129, 0.16)" : "rgba(16, 185, 129, 0.08)"
+        ctx.fillStyle = isSel ? sceneRoot._rgba(sceneRoot.accentHex, 0.16) : sceneRoot._rgba(sceneRoot.accentHex, 0.08)
         ctx.beginPath()
         ctx.arc(sx, sy, radius + 12, 0, Math.PI * 2)
         ctx.fill()
 
-        ctx.fillStyle = isSel ? "rgba(7, 11, 17, 0.62)" : "rgba(7, 11, 17, 0.42)"
-        ctx.strokeStyle = isSel ? "rgba(52, 211, 153, 0.95)" : "rgba(148, 163, 184, 0.55)"
+        ctx.fillStyle = isSel ? sceneRoot._rgba(sceneRoot.panelHex, 0.68) : sceneRoot._rgba(sceneRoot.panelHex, 0.45)
+        ctx.strokeStyle = isSel ? sceneRoot._rgba(sceneRoot.accentBrightHex, 0.95) : sceneRoot._rgba(sceneRoot.mutedHex, 0.55)
         ctx.lineWidth = isSel ? 3.2 : 2.0
         ctx.beginPath()
         ctx.arc(sx, sy, radius, 0, Math.PI * 2)
         ctx.fill()
         ctx.stroke()
 
-        ctx.strokeStyle = isSel ? "rgba(148, 163, 184, 0.38)" : "rgba(148, 163, 184, 0.22)"
+        ctx.strokeStyle = isSel ? sceneRoot._rgba(sceneRoot.mutedHex, 0.38) : sceneRoot._rgba(sceneRoot.mutedHex, 0.22)
         ctx.lineWidth = 1.4
         ctx.beginPath()
         ctx.moveTo(sx - radius, sy)
@@ -879,7 +905,7 @@ Item {
         ctx.lineTo(sx, sy + radius)
         ctx.stroke()
 
-        ctx.strokeStyle = isSel ? "#34D399" : "rgba(226, 232, 240, 0.62)"
+        ctx.strokeStyle = isSel ? sceneRoot.accentBrightHex : sceneRoot._rgba(sceneRoot.textHex, 0.62)
         ctx.lineWidth = 2.6
         var tLen = isSel ? 10.0 : 6.0
         ctx.beginPath()
@@ -895,8 +921,8 @@ Item {
         var oyPx = sy + Math.max(-0.6, Math.min(0.6, cY)) * radius
 
         if (dzPx > 2.0) {
-            ctx.fillStyle = isSel ? "rgba(16, 185, 129, 0.24)" : "rgba(16, 185, 129, 0.16)"
-            ctx.strokeStyle = isSel ? "rgba(52, 211, 153, 0.88)" : "rgba(52, 211, 153, 0.52)"
+            ctx.fillStyle = isSel ? sceneRoot._rgba(sceneRoot.accentHex, 0.24) : sceneRoot._rgba(sceneRoot.accentHex, 0.16)
+            ctx.strokeStyle = isSel ? sceneRoot._rgba(sceneRoot.accentBrightHex, 0.88) : sceneRoot._rgba(sceneRoot.accentBrightHex, 0.52)
             ctx.lineWidth = 1.8
             if (mode === "axial") {
                 ctx.beginPath()
@@ -930,7 +956,7 @@ Item {
         }
 
         if (Math.abs(cX) > 0.004 || Math.abs(cY) > 0.004 || isSel) {
-            ctx.strokeStyle = "rgba(248, 250, 252, 0.72)"
+            ctx.strokeStyle = sceneRoot._rgba(sceneRoot.textHex, 0.72)
             ctx.lineWidth = 1.8
             ctx.beginPath()
             ctx.moveTo(oxPx - 7, oyPx); ctx.lineTo(oxPx + 7, oyPx)
@@ -943,31 +969,31 @@ Item {
         var cxPx = sx + Math.max(-1.0, Math.min(1.0, cleanX)) * (radius - 6)
         var cyPx = sy + Math.max(-1.0, Math.min(1.0, cleanY)) * (radius - 6)
 
-        ctx.strokeStyle = "rgba(244, 63, 94, 0.60)"
+        ctx.strokeStyle = sceneRoot._rgba(sceneRoot.errHex, 0.60)
         ctx.lineWidth = 2.0
         ctx.beginPath()
         ctx.moveTo(rxPx, ryPx)
         ctx.lineTo(cxPx, cyPx)
         ctx.stroke()
 
-        ctx.fillStyle = "rgba(244, 63, 94, 0.36)"
+        ctx.fillStyle = sceneRoot._rgba(sceneRoot.errHex, 0.36)
         ctx.beginPath()
         ctx.arc(rxPx, ryPx, isSel ? 13 : 10, 0, Math.PI * 2)
         ctx.fill()
-        ctx.fillStyle = "#F43F5E"
+        ctx.fillStyle = sceneRoot.errHex
         ctx.beginPath()
         ctx.arc(rxPx, ryPx, isSel ? 8.0 : 6.0, 0, Math.PI * 2)
         ctx.fill()
 
-        ctx.fillStyle = "rgba(16, 185, 129, 0.38)"
+        ctx.fillStyle = sceneRoot._rgba(sceneRoot.okHex, 0.38)
         ctx.beginPath()
         ctx.arc(cxPx, cyPx, isSel ? 14 : 11, 0, Math.PI * 2)
         ctx.fill()
-        ctx.fillStyle = "#10B981"
+        ctx.fillStyle = sceneRoot.okHex
         ctx.beginPath()
         ctx.arc(cxPx, cyPx, isSel ? 8.8 : 6.6, 0, Math.PI * 2)
         ctx.fill()
-        ctx.fillStyle = "#ECFDF5"
+        ctx.fillStyle = sceneRoot.textHex
         ctx.beginPath()
         ctx.arc(cxPx, cyPx, isSel ? 3.5 : 2.6, 0, Math.PI * 2)
         ctx.fill()
@@ -980,19 +1006,27 @@ Item {
         var startA = Math.PI * 0.78
         var sweep = Math.PI * 1.44
 
-        ctx.fillStyle = isSel ? "rgba(7, 11, 17, 0.62)" : "rgba(7, 11, 17, 0.34)"
+        ctx.fillStyle = isSel ? sceneRoot._rgba(sceneRoot.panelHex, 0.68) : sceneRoot._rgba(sceneRoot.panelHex, 0.38)
         ctx.beginPath()
         ctx.arc(tx, ty, radius + 10, 0, Math.PI * 2)
         ctx.fill()
 
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.40)"
+        if (isSel) {
+            ctx.strokeStyle = sceneRoot._rgba(sceneRoot.accentBrightHex, 0.72)
+            ctx.lineWidth = 2.2
+            ctx.beginPath()
+            ctx.arc(tx, ty, radius + 9, 0, Math.PI * 2)
+            ctx.stroke()
+        }
+
+        ctx.strokeStyle = sceneRoot._rgba(sceneRoot.mutedHex, 0.40)
         ctx.lineWidth = isSel ? 8.0 : 5.0
         ctx.beginPath()
         ctx.arc(tx, ty, radius, startA, startA + sweep)
         ctx.stroke()
 
         if (rawFrac > 0.01) {
-            ctx.strokeStyle = "rgba(244, 63, 94, 0.85)"
+            ctx.strokeStyle = sceneRoot._rgba(sceneRoot.errHex, 0.85)
             ctx.lineWidth = isSel ? 9.0 : 5.5
             ctx.beginPath()
             ctx.arc(tx, ty, radius - (isSel ? 10.0 : 7.0), startA, startA + sweep * Math.min(1.0, rawFrac))
@@ -1000,7 +1034,7 @@ Item {
         }
 
         if (outFrac > 0.01) {
-            ctx.strokeStyle = "#10B981"
+            ctx.strokeStyle = sceneRoot.okHex
             ctx.lineWidth = isSel ? 8.0 : 5.0
             ctx.beginPath()
             ctx.arc(tx, ty, radius, startA, startA + sweep * Math.min(1.0, outFrac))
@@ -1015,7 +1049,7 @@ Item {
         ctx.lineTo(tx + Math.cos(capA) * (radius + 10), ty + Math.sin(capA) * (radius + 10))
         ctx.stroke()
 
-        ctx.fillStyle = isSel ? "#34D399" : "#F8FAFC"
+        ctx.fillStyle = isSel ? sceneRoot.accentBrightHex : sceneRoot.textHex
         ctx.beginPath()
         ctx.arc(tx, ty, isSel ? 7.5 : 5.5, 0, Math.PI * 2)
         ctx.fill()
@@ -1026,20 +1060,20 @@ Item {
     function _drawEdgeTestHologram(ctx, sx, sy, radius, sectors, rawX, rawY) {
         ctx.save()
 
-        ctx.fillStyle = "rgba(16, 185, 129, 0.14)"
+        ctx.fillStyle = sceneRoot._rgba(sceneRoot.accentHex, 0.14)
         ctx.beginPath()
         ctx.arc(sx, sy, radius * 1.15, 0, Math.PI * 2)
         ctx.fill()
 
-        ctx.fillStyle = "rgba(6, 10, 15, 0.72)"
-        ctx.strokeStyle = "rgba(56, 189, 248, 0.78)"
+        ctx.fillStyle = sceneRoot._rgba(sceneRoot.bgHex, 0.74)
+        ctx.strokeStyle = sceneRoot._rgba(sceneRoot.accentBrightHex, 0.78)
         ctx.lineWidth = 2.8
         ctx.beginPath()
         ctx.arc(sx, sy, radius, 0, Math.PI * 2)
         ctx.fill()
         ctx.stroke()
 
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.28)"
+        ctx.strokeStyle = sceneRoot._rgba(sceneRoot.mutedHex, 0.28)
         ctx.lineWidth = 1.6
         ctx.beginPath()
         ctx.arc(sx, sy, radius * 0.5, 0, Math.PI * 2)
@@ -1050,8 +1084,8 @@ Item {
         var nSec = (sectors && sectors.length) ? sectors.length : 0
         if (nSec > 0) {
             var started = false
-            ctx.fillStyle = "rgba(16, 185, 129, 0.18)"
-            ctx.strokeStyle = "rgba(52, 211, 153, 0.75)"
+            ctx.fillStyle = sceneRoot._rgba(sceneRoot.okHex, 0.18)
+            ctx.strokeStyle = sceneRoot._rgba(sceneRoot.okHex, 0.78)
             ctx.lineWidth = 2.4
             ctx.beginPath()
             for (var i = 0; i < nSec; i++) {
@@ -1080,7 +1114,7 @@ Item {
                 var dx = sx + Math.cos(angDot) * val * radius
                 var dy = sy + Math.sin(angDot) * val * radius
                 var healthy = (val >= 0.90 && val <= 1.12)
-                ctx.fillStyle = healthy ? "#10B981" : "#F59E0B"
+                ctx.fillStyle = healthy ? sceneRoot.okHex : sceneRoot.warnHex
                 ctx.beginPath()
                 ctx.arc(dx, dy, 5.5, 0, Math.PI * 2)
                 ctx.fill()
@@ -1089,18 +1123,18 @@ Item {
 
         var beamX = sx + Math.max(-1.25, Math.min(1.25, rawX)) * radius
         var beamY = sy + Math.max(-1.25, Math.min(1.25, rawY)) * radius
-        ctx.strokeStyle = "rgba(56, 189, 248, 0.85)"
+        ctx.strokeStyle = sceneRoot._rgba(sceneRoot.accentBrightHex, 0.85)
         ctx.lineWidth = 2.8
         ctx.beginPath()
         ctx.moveTo(sx, sy)
         ctx.lineTo(beamX, beamY)
         ctx.stroke()
 
-        ctx.fillStyle = "#38BDF8"
+        ctx.fillStyle = sceneRoot.accentBrightHex
         ctx.beginPath()
         ctx.arc(beamX, beamY, 8.8, 0, Math.PI * 2)
         ctx.fill()
-        ctx.fillStyle = "#F8FAFC"
+        ctx.fillStyle = sceneRoot.textHex
         ctx.beginPath()
         ctx.arc(beamX, beamY, 3.8, 0, Math.PI * 2)
         ctx.fill()
@@ -1380,7 +1414,7 @@ Item {
                             var acRgb = Math.round(ac.r * 255) + "," + Math.round(ac.g * 255) + "," + Math.round(ac.b * 255)
 
                             // Subtle ESD cutting-mat calibration grid
-                            ctx.strokeStyle = "rgba(148, 163, 184, 0.085)"
+                            ctx.strokeStyle = sceneRoot._rgba(sceneRoot.mutedHex, 0.085)
                             ctx.lineWidth = 1.0
                             var step = 32
                             for (var gx = 32; gx < width - 16; gx += step) {
@@ -1582,12 +1616,12 @@ Item {
             var cx = width * 0.50
             var cy = height * 0.48
             var rad = Math.min(width, height) * 0.31
-            ctx.strokeStyle = "rgba(16, 185, 129, 0.09)"
+            ctx.strokeStyle = sceneRoot._rgba(sceneRoot.accentHex, 0.12)
             ctx.lineWidth = 1.0
             ctx.beginPath()
             ctx.arc(cx, cy, rad, 0, Math.PI * 2)
             ctx.stroke()
-            ctx.strokeStyle = "rgba(255, 255, 255, 0.04)"
+            ctx.strokeStyle = sceneRoot._rgba(sceneRoot.textHex, 0.05)
             ctx.beginPath()
             ctx.arc(cx, cy, rad * 1.24, 0, Math.PI * 2)
             ctx.stroke()
@@ -1613,7 +1647,7 @@ Item {
                 var ex = pt2d.x + (tx - pt2d.x) * 0.55
                 var ey = ty
 
-                ctx.strokeStyle = isSel ? "rgba(52, 211, 153, 0.94)" : "rgba(226, 232, 240, 0.48)"
+                ctx.strokeStyle = isSel ? sceneRoot._rgba(sceneRoot.accentBrightHex, 0.94) : sceneRoot._rgba(sceneRoot.mutedHex, 0.55)
                 ctx.lineWidth = isSel ? 1.9 : 1.15
                 ctx.beginPath()
                 ctx.moveTo(pt2d.x, pt2d.y)
@@ -1622,15 +1656,15 @@ Item {
                 ctx.stroke()
 
                 // Crisp anchor reticle pin on 3D mesh (3D hologram planes render inside View3D)
-                ctx.strokeStyle = isSel ? "rgba(52, 211, 153, 0.65)" : "rgba(248, 250, 252, 0.30)"
+                ctx.strokeStyle = isSel ? sceneRoot._rgba(sceneRoot.accentBrightHex, 0.65) : sceneRoot._rgba(sceneRoot.textHex, 0.30)
                 ctx.lineWidth = 1.0
-                ctx.fillStyle = isSel ? "rgba(16, 185, 129, 0.28)" : "rgba(248, 250, 252, 0.12)"
+                ctx.fillStyle = isSel ? sceneRoot._rgba(sceneRoot.accentHex, 0.28) : sceneRoot._rgba(sceneRoot.textHex, 0.12)
                 ctx.beginPath()
                 ctx.arc(pt2d.x, pt2d.y, isSel ? 8.5 : 5.5, 0, Math.PI * 2)
                 ctx.fill()
                 ctx.stroke()
 
-                ctx.fillStyle = isSel ? "#34D399" : "#F8FAFC"
+                ctx.fillStyle = isSel ? sceneRoot.accentBrightHex : sceneRoot.textHex
                 ctx.beginPath()
                 ctx.arc(pt2d.x, pt2d.y, isSel ? 3.8 : 2.6, 0, Math.PI * 2)
                 ctx.fill()
@@ -1679,13 +1713,14 @@ Item {
     Rectangle {
         id: b7IntroOverlay
         anchors.fill: parent
-        color: "#06080B"
+        color: sceneRoot.bgHex
         opacity: sceneRoot.introOpacity
         visible: opacity > 0.01
         z: 50
 
-        // Blueprint grid & emerald tactical glow backdrop
+        // Blueprint grid & themed tactical glow backdrop
         Canvas {
+            id: b7IntroGridCanvas
             anchors.fill: parent
             property real scan: sceneRoot.introScanProgress
             onScanChanged: requestPaint()
@@ -1695,7 +1730,7 @@ Item {
                 if (width < 20 || height < 20) return
 
                 // Subtle 36px tactical grid
-                ctx.strokeStyle = "rgba(255, 255, 255, 0.035)"
+                ctx.strokeStyle = sceneRoot._rgba(sceneRoot.textHex, 0.04)
                 ctx.lineWidth = 1
                 for (var gx = 0; gx < width; gx += 36) {
                     ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, height); ctx.stroke()
@@ -1704,14 +1739,14 @@ Item {
                     ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(width, gy); ctx.stroke()
                 }
 
-                // Emerald horizon scan beam
+                // Horizon scan beam
                 var beamY = height * (0.15 + scan * 0.70)
                 var grad = ctx.createLinearGradient(0, beamY - 28, 0, beamY + 2)
-                grad.addColorStop(0.0, "rgba(16, 185, 129, 0.0)")
-                grad.addColorStop(1.0, "rgba(16, 185, 129, 0.18)")
+                grad.addColorStop(0.0, sceneRoot._rgba(sceneRoot.accentHex, 0.0))
+                grad.addColorStop(1.0, sceneRoot._rgba(sceneRoot.accentHex, 0.20))
                 ctx.fillStyle = grad
                 ctx.fillRect(0, beamY - 28, width, 30)
-                ctx.strokeStyle = "rgba(52, 211, 153, 0.75)"
+                ctx.strokeStyle = sceneRoot._rgba(sceneRoot.accentBrightHex, 0.78)
                 ctx.lineWidth = 1.5
                 ctx.beginPath(); ctx.moveTo(0, beamY); ctx.lineTo(width, beamY); ctx.stroke()
             }
@@ -1728,11 +1763,12 @@ Item {
                 width: 96
                 height: 96
                 radius: 18
-                color: "#0C1117"
-                border.color: "#1E293B"
+                color: sceneRoot.panelHex
+                border.color: sceneRoot.borderHex
                 border.width: 2
 
                 Canvas {
+                    id: b7LogoCanvas
                     anchors.centerIn: parent
                     width: 66
                     height: 66
@@ -1742,18 +1778,18 @@ Item {
                         ctx.save()
                         ctx.scale(width / 800.0, height / 800.0)
                         // Geometric 'b'
-                        ctx.fillStyle = "#F8FAFC"
+                        ctx.fillStyle = sceneRoot.textHex
                         ctx.beginPath()
                         ctx.fillRect(28, 175, 114, 440)
                         ctx.arc(215, 445, 145, 0, Math.PI * 2)
                         ctx.fill()
                         // Inner cutout of 'b'
-                        ctx.fillStyle = "#0C1117"
+                        ctx.fillStyle = sceneRoot.panelHex
                         ctx.beginPath()
                         ctx.ellipse(152, 365, 92, 160)
                         ctx.fill()
                         // Geometric '7'
-                        ctx.fillStyle = "#F8FAFC"
+                        ctx.fillStyle = sceneRoot.textHex
                         ctx.beginPath()
                         ctx.moveTo(352, 180)
                         ctx.lineTo(668, 180)
@@ -1764,8 +1800,8 @@ Item {
                         ctx.lineTo(352, 278)
                         ctx.closePath()
                         ctx.fill()
-                        // Signature b7software Emerald Square Dot
-                        ctx.fillStyle = "#059669"
+                        // Signature b7software Accent Square Dot
+                        ctx.fillStyle = sceneRoot.accentHex
                         ctx.fillRect(672, 492, 122, 122)
                         ctx.restore()
                     }
@@ -1775,7 +1811,7 @@ Item {
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "b7software"
-                color: "#F8FAFC"
+                color: sceneRoot.textHex
                 font.family: "JetBrains Mono"
                 font.pixelSize: 22
                 font.bold: true
@@ -1785,7 +1821,7 @@ Item {
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "ANTI-DRIFT STUDIO  ·  MODO CALIBRACIÓN 3D"
-                color: "#34D399"
+                color: sceneRoot.accentBrightHex
                 font.family: "JetBrains Mono"
                 font.pixelSize: 11
                 font.bold: true
@@ -1797,12 +1833,12 @@ Item {
                 width: 220
                 height: 3
                 radius: 2
-                color: "#151D28"
+                color: sceneRoot.borderHex
                 Rectangle {
                     height: parent.height
                     radius: 2
                     width: parent.width * sceneRoot.introScanProgress
-                    color: "#10B981"
+                    color: sceneRoot.accentHex
                 }
             }
         }

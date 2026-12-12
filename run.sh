@@ -3,9 +3,9 @@ set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 PY_BIN=""
-if [ -x "$DIR/.venv/bin/python" ] && "$DIR/.venv/bin/python" -c "import PySide6, vosk, jeepney" >/dev/null 2>&1; then
+if [ -x "$DIR/.venv/bin/python" ] && "$DIR/.venv/bin/python" -c "import PySide6.QtWidgets, PySide6.QtQuickWidgets, PySide6.QtQuick3D, vosk, jeepney" >/dev/null 2>&1; then
     PY_BIN="$DIR/.venv/bin/python"
-elif command -v python3 >/dev/null 2>&1 && python3 -c "import PySide6, vosk, jeepney" >/dev/null 2>&1; then
+elif command -v python3 >/dev/null 2>&1 && python3 -c "import PySide6.QtWidgets, PySide6.QtQuickWidgets, PySide6.QtQuick3D, vosk, jeepney" >/dev/null 2>&1; then
     PY_BIN="python3"
 fi
 

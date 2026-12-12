@@ -10,6 +10,9 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QApplication
 
+from .. import theme
+from ..profiles import load_profile_store
+
 
 class _DemoGLWidget(QOpenGLWidget):
     def __init__(self) -> None:
@@ -26,9 +29,10 @@ class _DemoGLWidget(QOpenGLWidget):
         self.update()
 
     def paintEvent(self, _event) -> None:
+        t = theme.current()
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor("#0B0E14"))
-        p.setPen(QColor("#34D399"))
+        p.fillRect(self.rect(), QColor(t["inset_bg"]))
+        p.setPen(QColor(t["accent_bright"]))
         p.drawText(
             self.rect().adjusted(20, 20, -20, -20),
             Qt.AlignBottom | Qt.AlignHCenter,
@@ -36,7 +40,8 @@ class _DemoGLWidget(QOpenGLWidget):
         )
         cx, cy = self.width() * 0.5, self.height() * 0.5
         r = 68.0
-        p.setBrush(QColor("#10B981"))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(t["accent"]))
         p.drawEllipse(
             int(cx + math.cos(self._phase) * r - 18),
             int(cy + math.sin(self._phase) * r - 18),
@@ -46,6 +51,10 @@ class _DemoGLWidget(QOpenGLWidget):
 
 
 def main() -> int:
+    try:
+        theme.set_theme(load_profile_store().ui_theme)
+    except Exception:
+        pass
     app = QApplication(sys.argv)
     w = _DemoGLWidget()
     w.show()

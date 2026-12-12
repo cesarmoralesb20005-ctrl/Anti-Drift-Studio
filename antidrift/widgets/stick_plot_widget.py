@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from .. import theme as _theme
 from ..config import AXIS_MAX, AXIS_MIN, deadzone_raw_bounds
 
 
@@ -97,29 +98,36 @@ class StickPlotWidget(QWidget):
             self._dragging = False
 
     def paintEvent(self, event) -> None:
+        t = _theme.current()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         rect = self._plot_rect()
 
-        p.setPen(QPen(QColor("#1E2630"), 1.3))
-        p.setBrush(QColor("#07090C"))
+        p.setPen(QPen(QColor(t["border"]), 1.3))
+        p.setBrush(QColor(t["inset_bg"]))
         p.drawRoundedRect(rect, 7, 7)
 
         zero = self._axis_to_px(0, 0, rect)
-        p.setPen(QPen(QColor(148, 163, 184, 38), 1.0, Qt.DotLine))
+        axis_col = QColor(t["muted"])
+        axis_col.setAlpha(38)
+        p.setPen(QPen(axis_col, 1.0, Qt.DotLine))
         p.drawLine(QPointF(rect.left() + 4, zero.y()), QPointF(rect.right() - 4, zero.y()))
         p.drawLine(QPointF(zero.x(), rect.top() + 4), QPointF(zero.x(), rect.bottom() - 4))
 
         # Circular boundary (shrinks visually when outer_comp > 0)
         outer_r = rect.width() * 0.46
-        p.setPen(QPen(QColor(100, 116, 139, 80), 1.0))
+        ring_col = QColor(t["muted"])
+        ring_col.setAlpha(80)
+        p.setPen(QPen(ring_col, 1.0))
         p.setBrush(Qt.NoBrush)
         p.drawEllipse(rect.center(), outer_r, outer_r)
 
         cpx = self._axis_to_px(self._center_x, self._center_y, rect)
         if self._outer_comp > 0.005:
             reach_r = outer_r * (1.0 - self._outer_comp)
-            p.setPen(QPen(QColor(56, 189, 248, 155), 1.0, Qt.DashLine))
+            reach_col = QColor(t["accent3"])
+            reach_col.setAlpha(160)
+            p.setPen(QPen(reach_col, 1.0, Qt.DashLine))
             p.drawEllipse(cpx, reach_r, reach_r)
 
         min_x, max_x = deadzone_raw_bounds(self._center_x, self._dz)
@@ -127,44 +135,56 @@ class StickPlotWidget(QWidget):
         tl = self._axis_to_px(min_x, min_y, rect)
         br = self._axis_to_px(max_x, max_y, rect)
 
+        dz_band = QColor(t["accent_bright"])
+        dz_band.setAlpha(16)
+        dz_fill = QColor(t["accent"])
+        dz_fill.setAlpha(32)
+        dz_stroke = QColor(t["accent_bright"])
+
         if self._dz_mode in ("radial", "hybrid"):
             rx = max(3.0, (br.x() - tl.x()) * 0.5)
             ry = max(3.0, (br.y() - tl.y()) * 0.5)
             if self._dz_mode == "hybrid":
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor(16, 185, 129, 14))
+                p.setBrush(dz_band)
                 band_rx = rx * 0.40
                 band_ry = ry * 0.40
                 p.drawRect(QRectF(cpx.x() - band_rx, rect.top() + 1, band_rx * 2.0, rect.height() - 2))
                 p.drawRect(QRectF(rect.left() + 1, cpx.y() - band_ry, rect.width() - 2, band_ry * 2.0))
-            p.setPen(QPen(QColor(16, 185, 129, 175), 1.1, Qt.DashLine))
-            p.setBrush(QColor(5, 150, 105, 32))
+            dz_stroke.setAlpha(175)
+            p.setPen(QPen(dz_stroke, 1.1, Qt.DashLine))
+            p.setBrush(dz_fill)
             p.drawEllipse(cpx, rx, ry)
         else:
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(5, 150, 105, 14))
+            p.setBrush(dz_band)
             p.drawRect(QRectF(tl.x(), rect.top() + 1, br.x() - tl.x(), rect.height() - 2))
             p.drawRect(QRectF(rect.left() + 1, tl.y(), rect.width() - 2, br.y() - tl.y()))
-            p.setPen(QPen(QColor(16, 185, 129, 165), 1.1, Qt.DashLine))
-            p.setBrush(QColor(5, 150, 105, 32))
+            dz_stroke.setAlpha(165)
+            p.setPen(QPen(dz_stroke, 1.1, Qt.DashLine))
+            p.setBrush(dz_fill)
             p.drawRect(QRectF(tl, br))
 
-        p.setPen(QPen(QColor("#10B981"), 1.4))
+        p.setPen(QPen(QColor(t["accent_bright"]), 1.4))
         p.drawLine(QPointF(cpx.x() - 5, cpx.y()), QPointF(cpx.x() + 5, cpx.y()))
         p.drawLine(QPointF(cpx.x(), cpx.y() - 5), QPointF(cpx.x(), cpx.y() + 5))
 
         opx = self._axis_to_px(self._out_x, self._out_y, rect)
-        p.setPen(QPen(QColor("#10B981"), 1.6))
-        p.setBrush(QColor(5, 150, 105, 125))
+        ok_col = QColor(t["ok"])
+        ok_fill = QColor(t["ok"])
+        ok_fill.setAlpha(125)
+        p.setPen(QPen(ok_col, 1.6))
+        p.setBrush(ok_fill)
         p.drawEllipse(opx, 6.0, 6.0)
 
         if self._connected:
             rpx = self._axis_to_px(self._raw_x, self._raw_y, rect)
-            p.setPen(QPen(QColor("#FB7185"), 1.2))
-            p.setBrush(QColor("#F43F5E"))
+            err_col = QColor(t["err"])
+            p.setPen(QPen(err_col.lighter(115), 1.2))
+            p.setBrush(err_col)
             p.drawEllipse(rpx, 4.0, 4.0)
 
-        p.setPen(QColor("#94A3B8"))
+        p.setPen(QColor(t["muted"]))
         p.setFont(QFont("JetBrains Mono", 8, QFont.Bold))
         p.drawText(
             QRectF(rect.left() + 7, rect.top() + 5, rect.width() - 14, 16),

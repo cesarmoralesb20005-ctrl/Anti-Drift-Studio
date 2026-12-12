@@ -140,12 +140,12 @@ _CAPABILITY_PACKAGES: dict[str, dict[str, list[str]]] = {
         "apk": ["flatpak"],
     },
     "audio_tools": {
-        "apt": ["pulseaudio-utils", "pipewire-bin"],
-        "pacman": ["libpulse", "pipewire"],
-        "dnf": ["pulseaudio-utils", "pipewire-utils"],
-        "zypper": ["pulseaudio-utils", "pipewire-tools"],
-        "xbps": ["pulseaudio-utils", "pipewire"],
-        "apk": ["pulseaudio-utils", "pipewire"],
+        "apt": ["pulseaudio-utils", "pipewire-bin", "libspeexdsp1"],
+        "pacman": ["libpulse", "pipewire", "speexdsp"],
+        "dnf": ["pulseaudio-utils", "pipewire-utils", "speexdsp"],
+        "zypper": ["pulseaudio-utils", "pipewire-tools", "speexdsp"],
+        "xbps": ["pulseaudio-utils", "pipewire", "speexdsp"],
+        "apk": ["pulseaudio-utils", "pipewire", "speexdsp"],
     },
     "qt_runtime": {
         "apt": ["libxcb-cursor0", "libegl1", "libgl1"],
@@ -220,6 +220,27 @@ def _pkg_installed_apt(pkg: str) -> bool:
     return res.returncode == 0 and "install ok installed" in res.stdout
 
 
+def _pkg_installed_pacman(pkg: str) -> bool:
+    res = subprocess.run(
+        ["pacman", "-Q", pkg],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return res.returncode == 0
+
+
+def _has_speexdsp() -> bool:
+    return any(
+        Path(p).exists()
+        for p in (
+            "/usr/lib/libspeexdsp.so.1",
+            "/usr/lib64/libspeexdsp.so.1",
+            "/usr/lib/x86_64-linux-gnu/libspeexdsp.so.1",
+        )
+    )
+
+
 def _check_system_pkgs(distro: DistroInfo, caps: list[str]) -> list[str]:
     missing: list[str] = []
     for cap in caps:
@@ -228,6 +249,9 @@ def _check_system_pkgs(distro: DistroInfo, caps: list[str]) -> list[str]:
                 continue
             if distro.pkg_manager == "apt" and shutil.which("dpkg-query"):
                 if not _pkg_installed_apt(pkg):
+                    missing.append(pkg)
+            elif distro.pkg_manager == "pacman" and shutil.which("pacman"):
+                if not _pkg_installed_pacman(pkg):
                     missing.append(pkg)
             else:
                 missing.append(pkg)
@@ -427,21 +451,29 @@ def check_dependencies() -> DependencyReport:
     if not (shutil.which("parec") or shutil.which("pw-record")) or not shutil.which("pactl"):
         missing_cmds.append("parec/pactl")
         needed_caps.append("audio_tools")
+    elif not _has_speexdsp():
+        needed_caps.append("audio_tools")
 
     has_gsr = _has_gsr()
     if not has_gsr and not shutil.which("flatpak"):
         missing_cmds.append("flatpak")
         needed_caps.append("flatpak")
 
-    # Ensure Qt6 XCB/EGL runtime libs exist on apt-based distros if not verified
-    if distro.pkg_manager == "apt" and importlib.util.find_spec("PySide6") is None:
+    has_pyside_3d = (
+        importlib.util.find_spec("PySide6") is not None
+        and importlib.util.find_spec("PySide6.QtQuickWidgets") is not None
+        and importlib.util.find_spec("PySide6.QtQuick3D") is not None
+    )
+    # Ensure Qt6 XCB/EGL runtime libs exist on apt/pacman distros if PySide6 isn't ready
+    if distro.pkg_manager in ("apt", "pacman") and not has_pyside_3d:
         needed_caps.append("qt_runtime")
 
     missing_sys_pkgs = _check_system_pkgs(distro, needed_caps)
 
     missing_py: list[str] = []
+    if not has_pyside_3d:
+        missing_py.append("PySide6")
     for mod, pip_name in (
-        ("PySide6", "PySide6"),
         ("vosk", "vosk"),
         ("jeepney", "jeepney"),
     ):

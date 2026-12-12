@@ -9,6 +9,7 @@ from pathlib import Path
 import socket
 import threading
 import time
+import weakref
 
 from PySide6.QtCore import (
     Property,
@@ -534,6 +535,13 @@ def _create_tray_icon() -> QIcon:
     return build_b7_badge_icon()
 
 
+def _set_label_tone(lbl: QLabel, tone: str | None) -> None:
+    """Apply a dynamic theme tone property ('ok'|'warn'|'err'|'muted'|'accent'|'') and repolish."""
+    lbl.setProperty("tone", tone or "")
+    lbl.style().unpolish(lbl)
+    lbl.style().polish(lbl)
+
+
 class _DepsCheckThread(QThread):
     checked = Signal(object)
 
@@ -831,7 +839,6 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(build_app_icon())
         self.resize(1180, 770)
         self.setMinimumSize(980, 660)
-        self.setStyleSheet(APP_STYLESHEET)
 
         self._saved_config = load_config()
         self._config = self._saved_config.copy()
@@ -840,7 +847,11 @@ class MainWindow(QMainWindow):
         self._connected_devs_cache = []
         self._profile_store: ProfileStore = load_profile_store()
         _theme.set_theme(self._profile_store.ui_theme)
-        self.setStyleSheet(build_app_stylesheet(self._profile_store.ui_theme))
+        initial_qss = build_app_stylesheet(self._profile_store.ui_theme)
+        self.setStyleSheet(initial_qss)
+        app_inst_init = QApplication.instance()
+        if app_inst_init is not None:
+            app_inst_init.setStyleSheet(initial_qss)
         set_sound_profile(self._profile_store.sound_profile)
         self._last_state = ControllerState()
         self._bat_prev_device_id: str | None = None
@@ -874,6 +885,15 @@ class MainWindow(QMainWindow):
             self._reader.calibration_failed.connect(self._on_cal_failed)
 
         self._build_ui()
+        self._apply_inline_theme_styles(_theme.current())
+        win_ref = weakref.ref(self)
+
+        def _on_palette_updated(pal: dict[str, str]) -> None:
+            win = win_ref()
+            if win is not None:
+                win._apply_inline_theme_styles(pal)
+
+        _theme.on_change(_on_palette_updated)
         self._setup_tray(enable_tray)
         self._refresh_profile_selector()
         self._apply_config_to_widgets(self._config)
@@ -1103,12 +1123,10 @@ class MainWindow(QMainWindow):
 
         lay.addWidget(AppLogoWidget(34))
 
-        title = QLabel(
-            "Anti-Drift Studio <span style='color:#059669;'>■</span>"
-        )
-        title.setTextFormat(Qt.RichText)
-        title.setObjectName("Title")
-        lay.addWidget(title)
+        self._title_label = QLabel("Anti-Drift Studio")
+        self._title_label.setTextFormat(Qt.RichText)
+        self._title_label.setObjectName("Title")
+        lay.addWidget(self._title_label)
         lay.addStretch(1)
 
         self._update_btn = QPushButton("↑ Actualizar disponible")
@@ -1138,18 +1156,13 @@ class MainWindow(QMainWindow):
         c_lay.setSpacing(8)
 
         top_row = QHBoxLayout()
-        top_row.setSpacing(4)
+        top_row.setSpacing(3)
         hdr = QLabel("Mando en vivo")
         hdr.setObjectName("SectionTitle")
         top_row.addWidget(hdr)
         top_row.addStretch(1)
 
         self._hz_badge = QLabel("0 Hz")
-        self._hz_badge.setStyleSheet(
-            "background-color: #07090C; border: 1px solid #1E2630; "
-            "border-radius: 5px; padding: 3px 8px; color: #10B981; "
-            "font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 700;"
-        )
         self._hz_badge.setToolTip("Frecuencia real de reporte del mando en Hz")
         top_row.addWidget(self._hz_badge)
 
@@ -1183,9 +1196,10 @@ class MainWindow(QMainWindow):
         self._view_3d_btn.toggled.connect(self._on_toggle_3d_view)
         top_row.addWidget(self._view_3d_btn)
 
-        self._sim_btn = QPushButton("Probar sin mando")
+        self._sim_btn = QPushButton("Probar")
         self._sim_btn.setObjectName("MiniPill")
         self._sim_btn.setCheckable(True)
+        self._sim_btn.setToolTip("Simular entradas sin mando físico")
         self._sim_btn.toggled.connect(self._on_toggle_simulator)
         top_row.addWidget(self._sim_btn)
 
@@ -1224,14 +1238,11 @@ class MainWindow(QMainWindow):
         self._active_view_mode: str = "2d"
         c_lay.addWidget(self._ctrl_view_stack, 1)
 
-        legend = QLabel(
-            "<span style='color:#F43F5E;'>● Entrada real</span> &nbsp;&nbsp;·&nbsp;&nbsp;"
-            "<span style='color:#10B981;'>● Salida limpia</span> &nbsp;&nbsp;·&nbsp;&nbsp;"
-            "<span style='color:#34D399;'>▢ Zona muerta</span>"
-        )
-        legend.setAlignment(Qt.AlignCenter)
-        legend.setObjectName("MutedNote")
-        c_lay.addWidget(legend)
+        self._legend_label = QLabel("")
+        self._legend_label.setTextFormat(Qt.RichText)
+        self._legend_label.setAlignment(Qt.AlignCenter)
+        self._legend_label.setObjectName("MutedNote")
+        c_lay.addWidget(self._legend_label)
 
         self._vname_pill_btn = QPushButton(f"En juegos: {DEFAULT_VIRTUAL_NAME} ✎")
         self._vname_pill_btn.setObjectName("MiniPill")
@@ -1244,10 +1255,6 @@ class MainWindow(QMainWindow):
         self._active_buttons_label = QLabel("Sin botones pulsados")
         self._active_buttons_label.setWordWrap(True)
         self._active_buttons_label.setAlignment(Qt.AlignCenter)
-        self._active_buttons_label.setStyleSheet(
-            "background-color: #07090C; border: 1px solid #1E2630; "
-            "border-radius: 6px; padding: 8px 10px; font-weight: 600; color: #E2E8F0;"
-        )
         c_lay.addWidget(self._active_buttons_label)
 
         lay.addWidget(ctrl_card, 1)
@@ -1470,7 +1477,8 @@ class MainWindow(QMainWindow):
         lat_hdr.addWidget(lat_title)
         lat_hdr.addStretch(1)
         safe_badge = QLabel("100% seguro en Rocket League")
-        safe_badge.setStyleSheet("color: #639E7E; font-size: 11.5px; font-weight: 600;")
+        safe_badge.setStyleSheet("font-size: 11.5px; font-weight: 600;")
+        _set_label_tone(safe_badge, "ok")
         lat_hdr.addWidget(safe_badge)
         lat_lay.addLayout(lat_hdr)
 
@@ -1677,7 +1685,8 @@ class MainWindow(QMainWindow):
         hdr.addWidget(lbl)
         hdr.addStretch(1)
         max_badge = QLabel("Tope: 100%")
-        max_badge.setStyleSheet("color: #10B981; font-weight: 700; font-size: 11.5px;")
+        max_badge.setStyleSheet("font-weight: 700; font-size: 11.5px;")
+        _set_label_tone(max_badge, "ok")
         hdr.addWidget(max_badge)
         tlay.addLayout(hdr)
 
@@ -1991,7 +2000,8 @@ class MainWindow(QMainWindow):
         lbl = QLabel(title)
         lbl.setObjectName("SectionTitle")
         status_badge = QLabel("Sin señal")
-        status_badge.setStyleSheet("color: #9A9EA8; font-size: 11.5px;")
+        status_badge.setStyleSheet("font-size: 11.5px;")
+        _set_label_tone(status_badge, "muted")
         hdr.addWidget(lbl)
         hdr.addStretch(1)
         hdr.addWidget(status_badge)
@@ -2247,7 +2257,6 @@ class MainWindow(QMainWindow):
         ):
             lbl.setWordWrap(True)
             lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            lbl.setStyleSheet("color: #CFD2DA; font-size: 12.5px;")
             h_lay.addWidget(lbl)
 
         btn_row = QHBoxLayout()
@@ -2284,13 +2293,17 @@ class MainWindow(QMainWindow):
         s_lay.addLayout(s_hdr)
 
         self._svc_status_labels: dict[str, QLabel] = {}
+        self._svc_name_labels: list[tuple[QLabel, str, str]] = []
         for unit_name, friendly in STUDIO_SERVICES:
             row = QHBoxLayout()
             row.setSpacing(8)
-            name_lbl = QLabel(f"<b>{friendly}</b> <span style='color:#94A3B8;'>({unit_name})</span>")
+            name_lbl = QLabel(f"<b>{friendly}</b> ({unit_name})")
+            name_lbl.setTextFormat(Qt.RichText)
+            self._svc_name_labels.append((name_lbl, friendly, unit_name))
             row.addWidget(name_lbl)
             st_lbl = QLabel("comprobando...")
-            st_lbl.setStyleSheet("color: #94A3B8; font-size: 12px;")
+            st_lbl.setStyleSheet("font-size: 12px;")
+            _set_label_tone(st_lbl, "muted")
             row.addWidget(st_lbl, 1)
             btn_u = QPushButton("Reiniciar")
             btn_u.setObjectName("MiniPill")
@@ -2354,22 +2367,19 @@ class MainWindow(QMainWindow):
         )
         self._upd_repo_lbl.setWordWrap(True)
         self._upd_repo_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self._upd_repo_lbl.setStyleSheet("color: #94A3B8; font-size: 12px;")
+        self._upd_repo_lbl.setStyleSheet("font-size: 12px;")
+        _set_label_tone(self._upd_repo_lbl, "muted")
         u_lay.addWidget(self._upd_repo_lbl)
 
         self._upd_status_lbl = QLabel("Listo")
         self._upd_status_lbl.setWordWrap(True)
         self._upd_status_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self._upd_status_lbl.setStyleSheet("color: #CFD2DA; font-size: 12.5px;")
+        self._upd_status_lbl.setStyleSheet("font-size: 12.5px;")
         u_lay.addWidget(self._upd_status_lbl)
 
         self._upd_changes_lbl = QLabel("")
         self._upd_changes_lbl.setWordWrap(True)
         self._upd_changes_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self._upd_changes_lbl.setStyleSheet(
-            "background-color: #07090C; border: 1px solid #1E2630; border-radius: 6px; "
-            "padding: 8px 10px; color: #94A3B8; font-family: 'JetBrains Mono', monospace; font-size: 11px;"
-        )
         self._upd_changes_lbl.setVisible(False)
         u_lay.addWidget(self._upd_changes_lbl)
 
@@ -2563,16 +2573,59 @@ class MainWindow(QMainWindow):
         self._profile_store.sound_profile = active
         save_profile_store(self._profile_store)
 
+    def _apply_inline_theme_styles(self, pal: dict[str, str]) -> None:
+        """Refresh inline widget stylesheets and rich-text badges from active theme palette."""
+        if hasattr(self, "_title_label"):
+            self._title_label.setText(
+                f"Anti-Drift Studio <span style='color:{pal['accent_bright']};'>■</span>"
+            )
+        if hasattr(self, "_hz_badge"):
+            self._hz_badge.setStyleSheet(
+                f"background-color: {pal['inset_bg']}; border: 1px solid {pal['border']}; "
+                f"border-radius: 5px; padding: 3px 8px; color: {pal['accent_bright']}; "
+                "font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 700;"
+            )
+        if hasattr(self, "_legend_label"):
+            self._legend_label.setText(
+                f"<span style='color:{pal['err']};'>● Entrada real</span> &nbsp;&nbsp;·&nbsp;&nbsp;"
+                f"<span style='color:{pal['ok']};'>● Salida limpia</span> &nbsp;&nbsp;·&nbsp;&nbsp;"
+                f"<span style='color:{pal['accent_bright']};'>▢ Zona muerta</span>"
+            )
+        if hasattr(self, "_active_buttons_label"):
+            self._active_buttons_label.setStyleSheet(
+                f"background-color: {pal['inset_bg']}; border: 1px solid {pal['border']}; "
+                f"border-radius: 6px; padding: 8px 10px; font-weight: 600; color: {pal['text']};"
+            )
+        for attr in ("_diag_svc_label", "_diag_uinput_label", "_diag_sdl_label", "_diag_deps_label"):
+            lbl = getattr(self, attr, None)
+            if lbl is not None:
+                lbl.setStyleSheet(f"color: {pal['text_soft']}; font-size: 12.5px;")
+        for name_lbl, friendly, unit_name in getattr(self, "_svc_name_labels", ()):
+            name_lbl.setText(
+                f"<b>{friendly}</b> <span style='color:{pal['muted']};'>({unit_name})</span>"
+            )
+        if hasattr(self, "_upd_changes_lbl"):
+            self._upd_changes_lbl.setStyleSheet(
+                f"background-color: {pal['inset_bg']}; border: 1px solid {pal['border']}; border-radius: 6px; "
+                f"padding: 8px 10px; color: {pal['muted']}; font-family: 'JetBrains Mono', monospace; font-size: 11px;"
+            )
+
     def _on_theme_changed(self, _idx: int) -> None:
         tid = self._theme_combo.currentData()
         if not tid:
             return
         theme_key = str(tid)
-        self.setStyleSheet(build_app_stylesheet(theme_key))
+        qss = build_app_stylesheet(theme_key)
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(qss)
+        self.setStyleSheet(qss)
         _theme.set_theme(theme_key)
         self.style().unpolish(self)
         self.style().polish(self)
         for w in self.findChildren(QWidget):
+            w.style().unpolish(w)
+            w.style().polish(w)
             w.update()
         self._profile_store.ui_theme = theme_key
         save_profile_store(self._profile_store)
@@ -3434,12 +3487,12 @@ class MainWindow(QMainWindow):
         dirty = self._config != self._saved_config
         if dirty:
             self._dirty_label.setText("Cambios sin aplicar")
-            self._dirty_label.setStyleSheet(
-                "color: #C59B57; font-weight: 600; font-size: 12px;"
-            )
+            self._dirty_label.setStyleSheet("font-weight: 600; font-size: 12px;")
+            _set_label_tone(self._dirty_label, "warn")
         else:
             self._dirty_label.setText("Todo guardado")
-            self._dirty_label.setStyleSheet("color: #639E7E; font-size: 12px;")
+            self._dirty_label.setStyleSheet("font-size: 12px;")
+            _set_label_tone(self._dirty_label, "ok")
         self._btn_revert.setEnabled(dirty)
         if getattr(self, "_gunsmith_stage", None) is not None:
             self._gunsmith_stage.set_dirty_state(
@@ -3887,17 +3940,16 @@ class MainWindow(QMainWindow):
         ):
             if not connected:
                 ctrl.status_badge.setText("Sin señal")
-                ctrl.status_badge.setStyleSheet("color: #64748B; font-size: 11.5px;")
+                ctrl.status_badge.setStyleSheet("font-size: 11.5px;")
+                _set_label_tone(ctrl.status_badge, "muted")
             elif abs(ox) < 250 and abs(oy) < 250:
                 ctrl.status_badge.setText("✓ Estable en centro")
-                ctrl.status_badge.setStyleSheet(
-                    "color: #10B981; font-weight: 600; font-size: 11.5px;"
-                )
+                ctrl.status_badge.setStyleSheet("font-weight: 600; font-size: 11.5px;")
+                _set_label_tone(ctrl.status_badge, "ok")
             else:
                 ctrl.status_badge.setText("↗ En movimiento")
-                ctrl.status_badge.setStyleSheet(
-                    "color: #FBBF24; font-weight: 600; font-size: 11.5px;"
-                )
+                ctrl.status_badge.setStyleSheet("font-weight: 600; font-size: 11.5px;")
+                _set_label_tone(ctrl.status_badge, "warn")
 
         lt_pct = round((max(0, state.lt) / 1023.0) * 100.0)
         rt_pct = round((max(0, state.rt) / 1023.0) * 100.0)
@@ -3943,7 +3995,7 @@ class MainWindow(QMainWindow):
             )
         else:
             self._active_buttons_label.setText(
-                "Conecta tu mando por USB o Bluetooth (o activa 'Probar sin mando')."
+                "Conecta tu mando por USB o Bluetooth (o activa 'Probar')."
             )
         if getattr(self, "_gunsmith_stage", None) is not None:
             self._gunsmith_stage.set_controller_state(
@@ -4027,13 +4079,16 @@ class MainWindow(QMainWindow):
                 if ust.active:
                     pid_txt = f" · PID {ust.pid}" if ust.pid else ""
                     st_lbl.setText(f"● Activo ({ust.summary}{pid_txt})")
-                    st_lbl.setStyleSheet("color: #34D399; font-size: 12px; font-weight: 600;")
+                    st_lbl.setStyleSheet("font-size: 12px; font-weight: 600;")
+                    _set_label_tone(st_lbl, "ok")
                 elif ust.state == "not-found":
                     st_lbl.setText("○ No instalado")
-                    st_lbl.setStyleSheet("color: #64748B; font-size: 12px;")
+                    st_lbl.setStyleSheet("font-size: 12px;")
+                    _set_label_tone(st_lbl, "muted")
                 else:
                     st_lbl.setText(f"○ Inactivo ({ust.summary})")
-                    st_lbl.setStyleSheet("color: #FBBF24; font-size: 12px;")
+                    st_lbl.setStyleSheet("font-size: 12px;")
+                    _set_label_tone(st_lbl, "warn")
 
         cur_devs = list_physical_controllers()
         if [d.path for d in cur_devs] != [d.path for d in self._connected_devs_cache]:
@@ -4080,9 +4135,7 @@ class MainWindow(QMainWindow):
 
         for dep in items:
             row_f = QFrame()
-            row_f.setStyleSheet(
-                "background-color: #0B0E14; border: 1px solid #1E2630; border-radius: 6px;"
-            )
+            row_f.setObjectName("InsetRow")
             rlay = QHBoxLayout(row_f)
             rlay.setContentsMargins(10, 7, 10, 7)
             rlay.setSpacing(8)
@@ -4090,7 +4143,7 @@ class MainWindow(QMainWindow):
             txt_col = QVBoxLayout()
             txt_col.setSpacing(1)
             nlbl = QLabel(dep.name)
-            nlbl.setStyleSheet("font-weight: 700; color: #F8FAFC; font-size: 12.5px;")
+            nlbl.setStyleSheet("font-weight: 700; font-size: 12.5px;")
             nlbl.setToolTip(dep.description)
             row_f.setToolTip(dep.description)
             txt_col.addWidget(nlbl)
@@ -4098,7 +4151,8 @@ class MainWindow(QMainWindow):
 
             if dep.installed:
                 st_lbl = QLabel("Instalado")
-                st_lbl.setStyleSheet("color: #34D399; font-weight: 700; font-size: 12px;")
+                st_lbl.setStyleSheet("font-weight: 700; font-size: 12px;")
+                _set_label_tone(st_lbl, "ok")
                 rlay.addWidget(st_lbl)
             else:
                 pkg_hint = ", ".join(dep.packages) if dep.packages else dep.distro.pkg_manager
@@ -4223,7 +4277,8 @@ class MainWindow(QMainWindow):
             self._btn_apply_update.setVisible(False)
             self._upd_changes_lbl.setVisible(False)
             self._upd_status_lbl.setText(f"Estado: ⚠ {result.error}")
-            self._upd_status_lbl.setStyleSheet("color: #FBBF24; font-size: 12.5px;")
+            self._upd_status_lbl.setStyleSheet("font-size: 12.5px;")
+            _set_label_tone(self._upd_status_lbl, "warn")
             if self._upd_check_manual:
                 self.statusBar().showMessage(result.error, 5000)
             return
@@ -4240,7 +4295,8 @@ class MainWindow(QMainWindow):
             self._upd_status_lbl.setText(
                 f"Estado: ↑ Actualización disponible ·{ver_tag} {result.remote_short_sha} — {headline}"
             )
-            self._upd_status_lbl.setStyleSheet("color: #34D399; font-size: 12.5px; font-weight: 600;")
+            self._upd_status_lbl.setStyleSheet("font-size: 12.5px; font-weight: 600;")
+            _set_label_tone(self._upd_status_lbl, "ok")
 
             if result.commits:
                 self._upd_changes_lbl.setText("\n".join(result.commits))
@@ -4258,7 +4314,8 @@ class MainWindow(QMainWindow):
             self._upd_changes_lbl.setVisible(False)
             tail = f" ({result.remote_short_sha})" if result.remote_sha else ""
             self._upd_status_lbl.setText(f"Estado: ✓ Estás al día con GitHub{tail}.")
-            self._upd_status_lbl.setStyleSheet("color: #34D399; font-size: 12.5px;")
+            self._upd_status_lbl.setStyleSheet("font-size: 12.5px;")
+            _set_label_tone(self._upd_status_lbl, "ok")
             if self._upd_check_manual:
                 self.statusBar().showMessage("Anti-Drift Studio ya está en la última versión.", 4000)
 
@@ -4290,7 +4347,8 @@ class MainWindow(QMainWindow):
         self._btn_apply_update.setEnabled(False)
         self._btn_check_updates.setEnabled(False)
         self._upd_status_lbl.setText("Estado: Descargando e instalando actualización...")
-        self._upd_status_lbl.setStyleSheet("color: #CFD2DA; font-size: 12.5px;")
+        self._upd_status_lbl.setStyleSheet("font-size: 12.5px;")
+        _set_label_tone(self._upd_status_lbl, None)
 
         th = _UpdateApplyThread(remote_sha=res.remote_sha, parent=self)
         th.progress.connect(self._on_update_progress)
@@ -4310,7 +4368,8 @@ class MainWindow(QMainWindow):
 
         if not ok:
             self._upd_status_lbl.setText(f"Estado: ⚠ {msg}")
-            self._upd_status_lbl.setStyleSheet("color: #FCA5A5; font-size: 12.5px;")
+            self._upd_status_lbl.setStyleSheet("font-size: 12.5px;")
+            _set_label_tone(self._upd_status_lbl, "err")
             QMessageBox.warning(self, "Actualización", msg)
             return
 
@@ -4318,7 +4377,8 @@ class MainWindow(QMainWindow):
         self._btn_apply_update.setVisible(False)
         self._upd_changes_lbl.setVisible(False)
         self._upd_status_lbl.setText(f"Estado: ✓ {msg}")
-        self._upd_status_lbl.setStyleSheet("color: #34D399; font-size: 12.5px;")
+        self._upd_status_lbl.setStyleSheet("font-size: 12.5px;")
+        _set_label_tone(self._upd_status_lbl, "ok")
         self.statusBar().showMessage(msg, 6000)
 
         if restart_rec:

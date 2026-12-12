@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import theme
 from ..config import (
     AXIS_MAX,
     TRIGGER_MAX,
@@ -69,8 +70,9 @@ class _GunsmithPinCard(QPushButton):
         self._selected = False
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedSize(164, 52)
-        self._sync_style()
+        self._apply_theme(theme.current())
         self._sync_text()
+        theme.on_change(self._apply_theme)
 
     def set_subtitle(self, text: str) -> None:
         if text != self._subtitle:
@@ -85,22 +87,28 @@ class _GunsmithPinCard(QPushButton):
     def _sync_text(self) -> None:
         self.setText(f"+  {self._title}\n{self._subtitle}")
 
-    def _sync_style(self) -> None:
+    def _apply_theme(self, pal: dict[str, str] | None = None) -> None:
+        self._sync_style(pal)
+
+    def _sync_style(self, pal: dict[str, str] | None = None) -> None:
+        pal = pal or theme.current()
         if self._selected:
             self.setStyleSheet(
-                "QPushButton { background-color: rgba(8, 16, 14, 232); "
-                "border: 1.5px solid #10B981; border-radius: 7px; padding: 5px 9px; "
-                "color: #ECFDF5; text-align: left; font-family: 'JetBrains Mono', monospace; "
-                "font-size: 10.5px; font-weight: 700; }"
-                "QPushButton:hover { border-color: #34D399; background-color: rgba(12, 26, 22, 242); }"
+                f"QPushButton {{ background-color: {theme.rgba(pal['accent_dim_bg'], 0.92)}; "
+                f"border: 1.5px solid {pal['accent']}; border-radius: 7px; padding: 5px 9px; "
+                f"color: {pal['accent_dim_fg']}; text-align: left; font-family: 'JetBrains Mono', monospace; "
+                f"font-size: 10.5px; font-weight: 700; }}"
+                f"QPushButton:hover {{ border-color: {pal['accent_bright']}; "
+                f"background-color: {theme.rgba(pal['accent_dim_bg'], 0.98)}; }}"
             )
         else:
             self.setStyleSheet(
-                "QPushButton { background-color: rgba(10, 14, 20, 208); "
-                "border: 1px solid rgba(148, 163, 184, 72); border-radius: 7px; padding: 5px 9px; "
-                "color: #E2E8F0; text-align: left; font-family: 'JetBrains Mono', monospace; "
-                "font-size: 10.5px; font-weight: 600; }"
-                "QPushButton:hover { border-color: #10B981; background-color: rgba(14, 22, 30, 235); }"
+                f"QPushButton {{ background-color: {theme.rgba(pal['panel_bg'], 0.84)}; "
+                f"border: 1px solid {theme.rgba(pal['border_hover'], 0.72)}; border-radius: 7px; padding: 5px 9px; "
+                f"color: {pal['text']}; text-align: left; font-family: 'JetBrains Mono', monospace; "
+                f"font-size: 10.5px; font-weight: 600; }}"
+                f"QPushButton:hover {{ border-color: {pal['accent']}; "
+                f"background-color: {theme.rgba(pal['btn_hover'], 0.92)}; }}"
             )
 
 
@@ -118,6 +126,10 @@ class _TriggerGaugeWidget(QWidget):
         self._out_val = 0
         self._connected = False
         self.setFixedHeight(112)
+        theme.on_change(self._apply_theme)
+
+    def _apply_theme(self, _pal: dict[str, str] | None = None) -> None:
+        self.update()
 
     def set_params(self, dz: float, max_out: float, curve: float, hair_trigger: bool) -> None:
         self._dz = dz
@@ -133,30 +145,33 @@ class _TriggerGaugeWidget(QWidget):
         self.update()
 
     def paintEvent(self, _event) -> None:  # type: ignore[override]
+        pal = theme.current()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
 
         w = float(self.width())
         h = float(self.height())
-        p.setPen(QPen(QColor("#1E2630"), 1.2))
-        p.setBrush(QColor("#07090C"))
+        p.setPen(QPen(QColor(pal["border"]), 1.2))
+        p.setBrush(QColor(pal["inset_bg"]))
         p.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), 8.0, 8.0)
 
         # Left vertical bar (same rounded trigger bar style as 2D ControllerWidget)
         bar_rect = QRectF(12.0, 12.0, 44.0, h - 24.0)
-        p.setPen(QPen(QColor("#263242"), 1.2))
-        p.setBrush(QColor("#0D131C"))
+        p.setPen(QPen(QColor(pal["border_hover"]), 1.2))
+        p.setBrush(QColor(pal["panel_bg"]))
         p.drawRoundedRect(bar_rect, 6.0, 6.0)
 
         # Deadzone shade at bottom & Max-cap line inside bar
         if self._dz > 0.005:
             dz_h = bar_rect.height() * min(0.95, self._dz)
+            dz_col = QColor(pal["err"])
+            dz_col.setAlpha(42)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(244, 63, 94, 42))
+            p.setBrush(dz_col)
             p.drawRect(QRectF(bar_rect.left() + 2, bar_rect.bottom() - dz_h, bar_rect.width() - 4, dz_h))
 
         cap_y = bar_rect.bottom() - bar_rect.height() * max(0.10, min(1.0, self._max_out))
-        p.setPen(QPen(QColor("#38BDF8"), 1.1, Qt.DashLine))
+        p.setPen(QPen(QColor(pal["accent3"]), 1.1, Qt.DashLine))
         p.drawLine(QPointF(bar_rect.left() + 2, cap_y), QPointF(bar_rect.right() - 2, cap_y))
 
         raw_frac = max(0.0, min(1.0, float(self._raw_val) / float(TRIGGER_MAX)))
@@ -164,7 +179,7 @@ class _TriggerGaugeWidget(QWidget):
         if out_frac > 0.01:
             fill_h = bar_rect.height() * out_frac
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#059669"))
+            p.setBrush(QColor(pal["accent"]))
             p.drawRoundedRect(
                 QRectF(
                     bar_rect.left() + 2.5,
@@ -177,28 +192,32 @@ class _TriggerGaugeWidget(QWidget):
             )
         if raw_frac > 0.01:
             raw_y = bar_rect.bottom() - bar_rect.height() * raw_frac
-            p.setPen(QPen(QColor("#F43F5E"), 1.8))
+            p.setPen(QPen(QColor(pal["err"]), 1.8))
             p.drawLine(QPointF(bar_rect.left() + 3, raw_y), QPointF(bar_rect.right() - 3, raw_y))
 
-        p.setPen(QColor("#E2E8F0"))
+        p.setPen(QColor(pal["text"]))
         p.setFont(self.font())
         p.drawText(bar_rect, Qt.AlignCenter, f"{self._tag}\n{round(out_frac * 100)}%")
 
         # Right response curve plot X (raw 0..100%) -> Y (output 0..100%)
         g_rect = QRectF(bar_rect.right() + 14.0, 12.0, max(60.0, w - bar_rect.right() - 26.0), h - 24.0)
-        p.setPen(QPen(QColor("#1E293B"), 1.0))
-        p.setBrush(QColor("#0B1017"))
+        p.setPen(QPen(QColor(pal["border"]), 1.0))
+        p.setBrush(QColor(pal["panel_bg"]))
         p.drawRect(g_rect)
 
         # Diagonal reference
-        p.setPen(QPen(QColor(148, 163, 184, 48), 1.0, Qt.DashLine))
+        ref_col = QColor(pal["muted"])
+        ref_col.setAlpha(52)
+        p.setPen(QPen(ref_col, 1.0, Qt.DashLine))
         p.drawLine(g_rect.bottomLeft(), g_rect.topRight())
 
         # Deadzone vertical zone
         if self._dz > 0.005:
             dz_w = g_rect.width() * min(0.95, self._dz)
+            dz_zone = QColor(pal["err"])
+            dz_zone.setAlpha(30)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(244, 63, 94, 30))
+            p.setBrush(dz_zone)
             p.drawRect(QRectF(g_rect.left(), g_rect.top(), dz_w, g_rect.height()))
 
         # Response curve path using exact config math
@@ -213,17 +232,17 @@ class _TriggerGaugeWidget(QWidget):
                 path.moveTo(px, py)
             else:
                 path.lineTo(px, py)
-        p.setPen(QPen(QColor("#34D399"), 2.0))
+        p.setPen(QPen(QColor(pal["accent_bright"]), 2.0))
         p.setBrush(Qt.NoBrush)
         p.drawPath(path)
 
-        # Live dot on curve: red (raw input X) + green (output Y)
+        # Live dot on curve: red (raw input X) + green/ok (output Y)
         dot_x = g_rect.left() + raw_frac * g_rect.width()
         dot_y = g_rect.bottom() - out_frac * g_rect.height()
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#F43F5E"))
+        p.setBrush(QColor(pal["err"]))
         p.drawEllipse(QPointF(dot_x, g_rect.bottom() - raw_frac * g_rect.height()), 4.0, 4.0)
-        p.setBrush(QColor("#10B981"))
+        p.setBrush(QColor(pal["ok"]))
         p.drawEllipse(QPointF(dot_x, dot_y), 4.8, 4.8)
 
 
@@ -263,10 +282,24 @@ class GunsmithStageWidget(QWidget):
         self._dynamic_pin_targets: dict[str, dict] = {}
         self._dock_btns: dict[str, QPushButton] = {}
         self._slot_page_idx: dict[str, int] = {}
+        self._pill_buttons: list[QPushButton] = []
+        self._accent_buttons: list[QPushButton] = []
+        self._hw_connected: bool = False
+        self._stick_badge_state: dict[str, str] = {"L": "off", "R": "off"}
 
         self.setMinimumSize(640, 460)
         self._build_ui()
+        self._apply_theme(theme.current())
+        theme.on_change(self._apply_theme)
         self.view3d.slot_targets_changed.connect(self._on_dynamic_pin_targets)
+
+    def _reg_pill(self, btn: QPushButton) -> QPushButton:
+        self._pill_buttons.append(btn)
+        return btn
+
+    def _reg_accent(self, btn: QPushButton) -> QPushButton:
+        self._accent_buttons.append(btn)
+        return btn
 
     def _build_ui(self) -> None:
         # Full-bleed 3D canvas background
@@ -276,63 +309,28 @@ class GunsmithStageWidget(QWidget):
         self.view3d.setParent(self)
         base_lay.addWidget(self.view3d, 0, 0)
 
-        hud_glass = (
-            "background-color: rgba(9, 12, 17, 214); "
-            "border: 1px solid rgba(51, 65, 85, 165); border-radius: 9px;"
-        )
-        pill_qss = (
-            "QPushButton { background-color: rgba(15, 21, 30, 220); border: 1px solid #263242; "
-            "border-radius: 6px; padding: 4px 9px; color: #E2E8F0; font-size: 11px; font-weight: 600; }"
-            "QPushButton:hover { border-color: #10B981; color: #FFFFFF; }"
-            "QPushButton:checked { background-color: #064E3B; border-color: #10B981; color: #A7F3D0; }"
-        )
-        accent_qss = (
-            "QPushButton { background-color: #059669; border: 1px solid #10B981; "
-            "border-radius: 6px; padding: 5px 12px; color: #FFFFFF; font-size: 11.5px; font-weight: 700; }"
-            "QPushButton:hover { background-color: #10B981; }"
-            "QPushButton:disabled { background-color: #1E293B; border-color: #334155; color: #64748B; }"
-        )
-
         # ── 1. Top Tactical HUD Bar ──
         self._top_bar = QFrame(self)
-        self._top_bar.setStyleSheet(hud_glass)
+        self._top_bar.setObjectName("GunsmithHudBar")
         tb = QHBoxLayout(self._top_bar)
         tb.setContentsMargins(10, 6, 10, 6)
         tb.setSpacing(6)
 
         tb.addWidget(B7MarkWidget(28))
-        title_lbl = QLabel("GUNSMITH 3D")
-        title_lbl.setStyleSheet(
-            "color: #F8FAFC; font-family: 'JetBrains Mono', monospace; "
-            "font-size: 12px; font-weight: 800; letter-spacing: 1px; background: transparent; border: none;"
-        )
-        tb.addWidget(title_lbl)
+        self._title_lbl = QLabel("GUNSMITH 3D")
+        tb.addWidget(self._title_lbl)
 
         self._hw_badge = QLabel("Buscando mando...")
-        self._hw_badge.setStyleSheet(
-            "background-color: #070A0F; border: 1px solid #1E293B; border-radius: 5px; "
-            "padding: 3px 8px; color: #94A3B8; font-size: 11px; font-weight: 600;"
-        )
         tb.addWidget(self._hw_badge)
 
         self._hz_badge = QLabel("0 Hz")
-        self._hz_badge.setStyleSheet(
-            "background-color: #070A0F; border: 1px solid #1E293B; border-radius: 5px; "
-            "padding: 3px 8px; color: #10B981; font-family: 'JetBrains Mono', monospace; "
-            "font-size: 11px; font-weight: 700;"
-        )
         tb.addWidget(self._hz_badge)
 
         self._prof_pill = QLabel("Perfil: Estándar")
-        self._prof_pill.setStyleSheet(
-            "background-color: rgba(16, 185, 129, 28); border: 1px solid rgba(16, 185, 129, 95); "
-            "border-radius: 5px; padding: 3px 9px; color: #6EE7B7; font-size: 11px; font-weight: 700;"
-        )
         tb.addWidget(self._prof_pill)
         tb.addStretch(1)
 
-        self._family_btn = QPushButton("Auto: Xbox ▾")
-        self._family_btn.setStyleSheet(pill_qss)
+        self._family_btn = self._reg_pill(QPushButton("Auto: Xbox ▾"))
         fam_menu = QMenu(self._family_btn)
         for fk, fl in (
             (None, "Automático (según mando)"),
@@ -345,50 +343,37 @@ class GunsmithStageWidget(QWidget):
         self._family_btn.setMenu(fam_menu)
         tb.addWidget(self._family_btn)
 
-        self._btn_2d = QPushButton("Vista 2D")
-        self._btn_2d.setStyleSheet(pill_qss)
+        self._btn_2d = self._reg_pill(QPushButton("Vista 2D"))
         self._btn_2d.setToolTip("Volver a la vista clásica 2D")
         self._btn_2d.clicked.connect(self.switch_to_2d_requested.emit)
         tb.addWidget(self._btn_2d)
 
-        self._sim_btn = QPushButton("Probar")
+        self._sim_btn = self._reg_pill(QPushButton("Probar"))
         self._sim_btn.setCheckable(True)
-        self._sim_btn.setStyleSheet(pill_qss)
         self._sim_btn.toggled.connect(self.toggle_simulator_requested.emit)
         tb.addWidget(self._sim_btn)
 
-        self._btn_edge_test = QPushButton("Test bordes")
+        self._btn_edge_test = self._reg_pill(QPushButton("Test bordes"))
         self._btn_edge_test.setCheckable(True)
-        self._btn_edge_test.setStyleSheet(pill_qss)
         self._btn_edge_test.clicked.connect(lambda: self.toggle_edge_test())
         tb.addWidget(self._btn_edge_test)
 
-        self._btn_cal = QPushButton("Calibrar ahora")
-        self._btn_cal.setStyleSheet(pill_qss)
+        self._btn_cal = self._reg_pill(QPushButton("Calibrar ahora"))
         self._btn_cal.clicked.connect(self.auto_calibrate_requested.emit)
         tb.addWidget(self._btn_cal)
 
-        self._btn_apply = QPushButton("Aplicar cambios")
-        self._btn_apply.setStyleSheet(accent_qss)
+        self._btn_apply = self._reg_accent(QPushButton("Aplicar cambios"))
         self._btn_apply.clicked.connect(self.apply_changes_requested.emit)
         tb.addWidget(self._btn_apply)
 
         # ── 2. Compact Camera & Live Telemetry Sub-Strip (leaves full left/center/right arena open) ──
         self._cam_bar = QFrame(self)
-        self._cam_bar.setStyleSheet(
-            "QFrame { background-color: rgba(8, 11, 16, 175); "
-            "border: 1px solid rgba(51, 65, 85, 110); border-radius: 8px; }"
-            "QLabel { background: transparent; border: none; }"
-        )
+        self._cam_bar.setObjectName("GunsmithCamBar")
         cb_lay = QHBoxLayout(self._cam_bar)
         cb_lay.setContentsMargins(10, 4, 10, 4)
         cb_lay.setSpacing(6)
 
         self._fam_big_lbl = QLabel("XBOX SERIES")
-        self._fam_big_lbl.setStyleSheet(
-            "color: #F8FAFC; font-family: 'JetBrains Mono', monospace; "
-            "font-size: 11.5px; font-weight: 800; letter-spacing: 0.8px;"
-        )
         cb_lay.addWidget(self._fam_big_lbl)
 
         for preset, lbl in (
@@ -397,28 +382,20 @@ class GunsmithStageWidget(QWidget):
             ("triggers", "Gatillos"),
             ("rear", "Trasera"),
         ):
-            cb = QPushButton(lbl)
-            cb.setStyleSheet(pill_qss)
+            cb = self._reg_pill(QPushButton(lbl))
             cb.clicked.connect(lambda _=False, p=preset: self._on_camera_preset(p))
             cb_lay.addWidget(cb)
 
-        btn_colors = QPushButton("Colores 3D...")
-        btn_colors.setStyleSheet(pill_qss)
+        btn_colors = self._reg_pill(QPushButton("Colores 3D..."))
         btn_colors.clicked.connect(self.view3d.open_color_customizer)
         cb_lay.addWidget(btn_colors)
 
         cb_lay.addStretch(1)
 
         self._btn_readout = QLabel("Pulsa o mueve el mando")
-        self._btn_readout.setStyleSheet("color: #94A3B8; font-size: 10.5px;")
         cb_lay.addWidget(self._btn_readout)
 
         self._spec_telem = QLabel("L 0% · R 0% · LT 0% · RT 0%")
-        self._spec_telem.setStyleSheet(
-            "background-color: rgba(6, 9, 13, 190); border: 1px solid #1E293B; "
-            "border-radius: 5px; padding: 3px 8px; color: #34D399; "
-            "font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 700;"
-        )
         cb_lay.addWidget(self._spec_telem)
 
         # ── 3. Floating 3D-Linked Attachment Pin Cards ──
@@ -429,11 +406,6 @@ class GunsmithStageWidget(QWidget):
 
         # ── 4. Right Tactical Attachment Inspector Card (hidden until a slot is selected) ──
         self._inspector_card = QFrame(self)
-        self._inspector_card.setStyleSheet(
-            "QFrame#InspectorCard { background-color: rgba(8, 12, 18, 238); "
-            "border: 1px solid #10B981; border-radius: 10px; }"
-            "QLabel { background: transparent; border: none; color: #E2E8F0; }"
-        )
         self._inspector_card.setObjectName("InspectorCard")
         self._inspector_card.setVisible(False)
         ins_lay = QVBoxLayout(self._inspector_card)
@@ -442,21 +414,16 @@ class GunsmithStageWidget(QWidget):
 
         ins_hdr = QHBoxLayout()
         self._ins_title = QLabel("SLOT")
-        self._ins_title.setStyleSheet(
-            "color: #34D399; font-family: 'JetBrains Mono', monospace; "
-            "font-size: 12px; font-weight: 800; letter-spacing: 0.8px;"
-        )
         ins_hdr.addWidget(self._ins_title)
         ins_hdr.addStretch(1)
-        btn_close = QPushButton("✕")
+        btn_close = self._reg_pill(QPushButton("✕"))
         btn_close.setFixedSize(24, 24)
-        btn_close.setStyleSheet(pill_qss)
         btn_close.clicked.connect(lambda: self.select_slot(""))
         ins_hdr.addWidget(btn_close)
         ins_lay.addLayout(ins_hdr)
 
         self._ins_stack = QStackedWidget()
-        self._build_inspector_pages(pill_qss, accent_qss)
+        self._build_inspector_pages()
         ins_scroll = FitWidthScrollArea()
         ins_scroll.setStyleSheet("background: transparent; border: none;")
         ins_scroll.setWidget(self._ins_stack)
@@ -464,39 +431,33 @@ class GunsmithStageWidget(QWidget):
 
         # ── 5. Bottom Gunsmith Loadout Strip ──
         self._bottom_dock = QFrame(self)
-        self._bottom_dock.setStyleSheet(hud_glass)
+        self._bottom_dock.setObjectName("GunsmithHudBar")
         bd = QHBoxLayout(self._bottom_dock)
         bd.setContentsMargins(10, 6, 10, 6)
         bd.setSpacing(6)
 
         for slot_id, badge, title in _SLOT_ORDER:
-            b = QPushButton(f"[{badge}] {title}")
+            b = self._reg_pill(QPushButton(f"[{badge}] {title}"))
             b.setCheckable(True)
-            b.setStyleSheet(pill_qss)
             b.clicked.connect(lambda _=False, sid=slot_id: self.select_slot(sid))
             self._dock_btns[slot_id] = b
             bd.addWidget(b)
 
         bd.addStretch(1)
         self._dirty_lbl = QLabel("Guardado")
-        self._dirty_lbl.setStyleSheet(
-            "color: #94A3B8; font-size: 11px; font-weight: 600; background: transparent; border: none;"
-        )
         bd.addWidget(self._dirty_lbl)
 
-        self._btn_revert = QPushButton("Deshacer")
-        self._btn_revert.setStyleSheet(pill_qss)
+        self._btn_revert = self._reg_pill(QPushButton("Deshacer"))
         self._btn_revert.clicked.connect(self.revert_changes_requested.emit)
         bd.addWidget(self._btn_revert)
 
-        btn_reset = QPushButton("Restablecer")
-        btn_reset.setStyleSheet(pill_qss)
+        btn_reset = self._reg_pill(QPushButton("Restablecer"))
         btn_reset.clicked.connect(self.reset_defaults_requested.emit)
         bd.addWidget(btn_reset)
 
         self._sync_ui_from_config()
 
-    def _build_inspector_pages(self, pill_qss: str, accent_qss: str) -> None:
+    def _build_inspector_pages(self) -> None:
         # Pages 0 & 1: Stick L / Stick R
         self._stick_ui: dict[str, dict] = {}
         for side, title_txt in (("L", "STICK IZQUIERDO (L3)"), ("R", "STICK DERECHO (R3)")):
@@ -516,15 +477,9 @@ class GunsmithStageWidget(QWidget):
             plot_meta = QVBoxLayout()
             plot_meta.setSpacing(4)
             st_badge = QLabel("Sin señal")
-            st_badge.setStyleSheet("color: #64748B; font-size: 11px; font-weight: 600;")
             plot_meta.addWidget(st_badge)
-            leg = QLabel(
-                "<span style='color:#F43F5E;'>● Real (raw)</span><br/>"
-                "<span style='color:#10B981;'>● Limpia</span><br/>"
-                "<span style='color:#94A3B8; font-size:10px;'>Clic/arrastra para centrar</span>"
-            )
+            leg = QLabel()
             leg.setTextFormat(Qt.RichText)
-            leg.setStyleSheet("color: #CBD5E1; font-size: 10.5px;")
             plot_meta.addWidget(leg)
             plot_meta.addStretch(1)
             plot_row.addLayout(plot_meta, 1)
@@ -534,7 +489,6 @@ class GunsmithStageWidget(QWidget):
             dz_hdr = QHBoxLayout()
             dz_hdr.addWidget(QLabel("Zona muerta:"))
             dz_val = QLabel("8%")
-            dz_val.setStyleSheet("color: #34D399; font-weight: 700;")
             dz_hdr.addStretch(1)
             dz_hdr.addWidget(dz_val)
             pl.addLayout(dz_hdr)
@@ -546,8 +500,7 @@ class GunsmithStageWidget(QWidget):
 
             pre_row = QHBoxLayout()
             for lbl, pct in (("Fino 8%", 8), ("Normal 15%", 15), ("Fuerte 24%", 24)):
-                pb = QPushButton(lbl)
-                pb.setStyleSheet(pill_qss)
+                pb = self._reg_pill(QPushButton(lbl))
                 pb.clicked.connect(lambda _=False, p=pct, s=side: self._on_stick_dz_changed(s, p, sync_slider=True))
                 pre_row.addWidget(pb)
             pl.addLayout(pre_row)
@@ -557,9 +510,8 @@ class GunsmithStageWidget(QWidget):
             sh_row.addWidget(QLabel("Forma:"))
             sh_btns = {}
             for mid, mtxt in (("axial", "Cruz"), ("radial", "Círculo"), ("hybrid", "Mixta")):
-                sb = QPushButton(mtxt)
+                sb = self._reg_pill(QPushButton(mtxt))
                 sb.setCheckable(True)
-                sb.setStyleSheet(pill_qss)
                 sb.clicked.connect(lambda _=False, m=mid: self._on_shape_selected(m))
                 sh_btns[mid] = sb
                 sh_row.addWidget(sb)
@@ -569,7 +521,6 @@ class GunsmithStageWidget(QWidget):
             out_hdr = QHBoxLayout()
             out_hdr.addWidget(QLabel("Compensar bordes (Anti-Slowturn):"))
             out_lbl = QLabel("0%")
-            out_lbl.setStyleSheet("color: #38BDF8; font-weight: 700;")
             out_hdr.addStretch(1)
             out_hdr.addWidget(out_lbl)
             pl.addLayout(out_hdr)
@@ -588,8 +539,7 @@ class GunsmithStageWidget(QWidget):
             cy_sp.valueChanged.connect(lambda _v, s=side: self._on_center_spin(s))
             c_row.addWidget(cx_sp)
             c_row.addWidget(cy_sp)
-            cap_b = QPushButton("Capturar")
-            cap_b.setStyleSheet(pill_qss)
+            cap_b = self._reg_pill(QPushButton("Capturar"))
             cap_b.clicked.connect(lambda _=False, s=side: self.capture_center_requested.emit(s))
             c_row.addWidget(cap_b)
             pl.addLayout(c_row)
@@ -609,11 +559,9 @@ class GunsmithStageWidget(QWidget):
                 pl.addLayout(p_row)
 
             act_row = QHBoxLayout()
-            b_circ = QPushButton("Test de bordes")
-            b_circ.setStyleSheet(pill_qss)
+            b_circ = self._reg_pill(QPushButton("Test de bordes"))
             b_circ.clicked.connect(lambda: self.set_edge_test_active(True))
-            b_cal = QPushButton("Calibrar centro")
-            b_cal.setStyleSheet(accent_qss)
+            b_cal = self._reg_accent(QPushButton("Calibrar centro"))
             b_cal.clicked.connect(self.auto_calibrate_requested.emit)
             act_row.addWidget(b_circ)
             act_row.addWidget(b_cal)
@@ -625,6 +573,7 @@ class GunsmithStageWidget(QWidget):
             self._stick_ui[side] = {
                 "plot": plot,
                 "status_badge": st_badge,
+                "legend": leg,
                 "dz_s": dz_s,
                 "dz_lbl": dz_val,
                 "sh_btns": sh_btns,
@@ -647,18 +596,15 @@ class GunsmithStageWidget(QWidget):
 
             hdr_row = QHBoxLayout()
             t_lbl = QLabel(ttitle)
-            t_lbl.setStyleSheet("font-weight: 700; font-size: 12px; color: #F8FAFC;")
             hdr_row.addWidget(t_lbl)
             hdr_row.addStretch(1)
             max_badge = QLabel("Tope: 100%")
-            max_badge.setStyleSheet("color: #10B981; font-weight: 700; font-size: 11.5px;")
             hdr_row.addWidget(max_badge)
             pl.addLayout(hdr_row)
 
             m_pre = QHBoxLayout()
             for p_pct in (100, 75, 50, 35):
-                mb = QPushButton(f"{p_pct}%")
-                mb.setStyleSheet(pill_qss)
+                mb = self._reg_pill(QPushButton(f"{p_pct}%"))
                 m_pre.addWidget(mb)
             pl.addLayout(m_pre)
 
@@ -668,7 +614,6 @@ class GunsmithStageWidget(QWidget):
             max_hdr = QHBoxLayout()
             max_hdr.addWidget(QLabel("Salida máxima:"))
             max_lbl = QLabel("100%")
-            max_lbl.setStyleSheet("color: #34D399; font-weight: 700;")
             max_hdr.addStretch(1)
             max_hdr.addWidget(max_lbl)
             pl.addLayout(max_hdr)
@@ -714,6 +659,7 @@ class GunsmithStageWidget(QWidget):
             slot_key = "trigger_l" if tkey == "LT" else "trigger_r"
             self._slot_page_idx[slot_key] = self._ins_stack.addWidget(pg)
             self._trig_ui[tkey] = {
+                "title_lbl": t_lbl,
                 "badge": max_badge,
                 "gauge": gauge,
                 "max_s": max_s,
@@ -734,9 +680,8 @@ class GunsmithStageWidget(QWidget):
         r_row = QHBoxLayout()
         self._g_curve_btns: dict[float, QPushButton] = {}
         for lbl, cv in (("Normal", 1.00), ("Rápida", 0.78), ("Instantánea", 0.62)):
-            cb = QPushButton(lbl)
+            cb = self._reg_pill(QPushButton(lbl))
             cb.setCheckable(True)
-            cb.setStyleSheet(pill_qss)
             cb.clicked.connect(lambda _=False, v=cv: self._on_curve_clicked(v))
             self._g_curve_btns[cv] = cb
             r_row.addWidget(cb)
@@ -780,8 +725,7 @@ class GunsmithStageWidget(QWidget):
         preset_grid = QGridLayout()
         preset_grid.setSpacing(6)
         for pi, pname in enumerate(CONTROLLER_3D_PRESETS.keys()):
-            pb = QPushButton(pname)
-            pb.setStyleSheet(pill_qss)
+            pb = self._reg_pill(QPushButton(pname))
             pb.clicked.connect(
                 lambda _=False, pn=pname: self.view3d.set_palette(
                     CONTROLLER_3D_PRESETS[pn], emit_signal=True
@@ -790,8 +734,7 @@ class GunsmithStageWidget(QWidget):
             preset_grid.addWidget(pb, pi // 2, pi % 2)
         pl_c.addLayout(preset_grid)
 
-        btn_full_col = QPushButton("Personalizar cada pieza del mando...")
-        btn_full_col.setStyleSheet(accent_qss)
+        btn_full_col = self._reg_accent(QPushButton("Personalizar cada pieza del mando..."))
         btn_full_col.clicked.connect(self.view3d.open_color_customizer)
         pl_c.addWidget(btn_full_col)
         pl_c.addStretch(1)
@@ -802,47 +745,175 @@ class GunsmithStageWidget(QWidget):
         pe = QVBoxLayout(pg_edge)
         pe.setContentsMargins(0, 2, 0, 2)
         pe.setSpacing(8)
-        e_intro = QLabel(
+        self._e_intro_lbl = QLabel(
             "Gira ambas palancas lentamente por todo el borde exterior.\n"
             "El holograma sobre los sticks dibuja el desgaste real (ámbar/verde) vs el círculo 100%."
         )
-        e_intro.setWordWrap(True)
-        e_intro.setStyleSheet("color: #94A3B8; font-size: 11px;")
-        pe.addWidget(e_intro)
+        self._e_intro_lbl.setWordWrap(True)
+        pe.addWidget(self._e_intro_lbl)
 
         self._edge_l_lbl = QLabel("Stick L: esperando giro exterior...")
         self._edge_l_lbl.setWordWrap(True)
-        self._edge_l_lbl.setStyleSheet(
-            "background-color: #070B11; border: 1px solid #1E293B; border-radius: 6px; "
-            "padding: 8px; color: #E2E8F0; font-size: 11px;"
-        )
         pe.addWidget(self._edge_l_lbl)
 
         self._edge_r_lbl = QLabel("Stick R: esperando giro exterior...")
         self._edge_r_lbl.setWordWrap(True)
-        self._edge_r_lbl.setStyleSheet(
-            "background-color: #070B11; border: 1px solid #1E293B; border-radius: 6px; "
-            "padding: 8px; color: #E2E8F0; font-size: 11px;"
-        )
         pe.addWidget(self._edge_r_lbl)
 
         e_btns = QHBoxLayout()
-        btn_e_reset = QPushButton("Reiniciar trazo")
-        btn_e_reset.setStyleSheet(pill_qss)
+        btn_e_reset = self._reg_pill(QPushButton("Reiniciar trazo"))
         btn_e_reset.clicked.connect(self.reset_edge_test)
-        btn_e_close = QPushButton("Cerrar test")
-        btn_e_close.setStyleSheet(pill_qss)
+        btn_e_close = self._reg_pill(QPushButton("Cerrar test"))
         btn_e_close.clicked.connect(lambda: self.set_edge_test_active(False))
         e_btns.addWidget(btn_e_reset)
         e_btns.addWidget(btn_e_close)
         pe.addLayout(e_btns)
 
-        self._btn_edge_apply = QPushButton("Aplicar compensación Anti-Slowturn")
-        self._btn_edge_apply.setStyleSheet(accent_qss)
+        self._btn_edge_apply = self._reg_accent(QPushButton("Aplicar compensación Anti-Slowturn"))
         self._btn_edge_apply.clicked.connect(self._apply_edge_test_comp)
         pe.addWidget(self._btn_edge_apply)
         pe.addStretch(1)
         self._slot_page_idx["edge_test"] = self._ins_stack.addWidget(pg_edge)
+
+    def _apply_theme(self, pal: dict[str, str] | None = None) -> None:
+        pal = pal or theme.current()
+        hud_glass = (
+            f"QFrame#GunsmithHudBar {{ background-color: {theme.rgba(pal['header_bg'], 0.86)}; "
+            f"border: 1px solid {theme.rgba(pal['border_hover'], 0.72)}; border-radius: 9px; }}"
+        )
+        cam_glass = (
+            f"QFrame#GunsmithCamBar {{ background-color: {theme.rgba(pal['panel_bg'], 0.78)}; "
+            f"border: 1px solid {theme.rgba(pal['border_hover'], 0.55)}; border-radius: 8px; }}"
+            "QLabel { background: transparent; border: none; }"
+        )
+        pill_qss = (
+            f"QPushButton {{ background-color: {theme.rgba(pal['btn_bg'], 0.88)}; "
+            f"border: 1px solid {pal['border']}; border-radius: 6px; padding: 4px 9px; "
+            f"color: {pal['text_soft']}; font-size: 11px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background-color: {pal['btn_hover']}; "
+            f"border-color: {pal['accent']}; color: {pal['text']}; }}"
+            f"QPushButton:checked {{ background-color: {pal['accent_dim_bg']}; "
+            f"border-color: {pal['accent']}; color: {pal['accent_dim_fg']}; }}"
+            f"QPushButton:disabled {{ background-color: {pal['inset_bg']}; "
+            f"border-color: {pal['border']}; color: {pal['disabled']}; }}"
+        )
+        accent_qss = (
+            f"QPushButton {{ background-color: {pal['accent']}; "
+            f"border: 1px solid {pal['accent_bright']}; border-radius: 6px; "
+            f"padding: 5px 12px; color: #FFFFFF; font-size: 11.5px; font-weight: 700; }}"
+            f"QPushButton:hover {{ background-color: {pal['accent_hover']}; }}"
+            f"QPushButton:disabled {{ background-color: {pal['inset_bg']}; "
+            f"border-color: {pal['border']}; color: {pal['disabled']}; }}"
+        )
+
+        self._top_bar.setStyleSheet(hud_glass)
+        self._bottom_dock.setStyleSheet(hud_glass)
+        self._cam_bar.setStyleSheet(cam_glass)
+
+        self._title_lbl.setStyleSheet(
+            f"color: {pal['text']}; font-family: 'JetBrains Mono', monospace; "
+            "font-size: 12px; font-weight: 800; letter-spacing: 1px; background: transparent; border: none;"
+        )
+        self._hz_badge.setStyleSheet(
+            f"background-color: {pal['inset_bg']}; border: 1px solid {pal['border']}; border-radius: 5px; "
+            f"padding: 3px 8px; color: {pal['accent_bright']}; font-family: 'JetBrains Mono', monospace; "
+            "font-size: 11px; font-weight: 700;"
+        )
+        self._prof_pill.setStyleSheet(
+            f"background-color: {theme.rgba(pal['accent_dim_bg'], 0.86)}; "
+            f"border: 1px solid {theme.rgba(pal['accent'], 0.55)}; "
+            f"border-radius: 5px; padding: 3px 9px; color: {pal['accent_dim_fg']}; "
+            "font-size: 11px; font-weight: 700;"
+        )
+        self._fam_big_lbl.setStyleSheet(
+            f"color: {pal['text']}; font-family: 'JetBrains Mono', monospace; "
+            "font-size: 11.5px; font-weight: 800; letter-spacing: 0.8px;"
+        )
+        self._btn_readout.setStyleSheet(f"color: {pal['muted']}; font-size: 10.5px;")
+        self._spec_telem.setStyleSheet(
+            f"background-color: {theme.rgba(pal['inset_bg'], 0.85)}; "
+            f"border: 1px solid {pal['border']}; border-radius: 5px; padding: 3px 8px; "
+            f"color: {pal['accent_bright']}; font-family: 'JetBrains Mono', monospace; "
+            "font-size: 10.5px; font-weight: 700;"
+        )
+
+        self._inspector_card.setStyleSheet(
+            f"QFrame#InspectorCard {{ background-color: {theme.rgba(pal['card_bg'], 0.94)}; "
+            f"border: 1px solid {pal['accent']}; border-radius: 10px; }}"
+            f"QLabel {{ background: transparent; border: none; color: {pal['text']}; }}"
+        )
+        self._ins_title.setStyleSheet(
+            f"color: {pal['accent_bright']}; font-family: 'JetBrains Mono', monospace; "
+            "font-size: 12px; font-weight: 800; letter-spacing: 0.8px;"
+        )
+
+        for b in self._pill_buttons:
+            b.setStyleSheet(pill_qss)
+        for b in self._accent_buttons:
+            b.setStyleSheet(accent_qss)
+
+        for side, ui in self._stick_ui.items():
+            ui["legend"].setText(
+                f"<span style='color:{pal['err']};'>● Real (raw)</span><br/>"
+                f"<span style='color:{pal['ok']};'>● Limpia</span><br/>"
+                f"<span style='color:{pal['muted']}; font-size:10px;'>Clic/arrastra para centrar</span>"
+            )
+            ui["legend"].setStyleSheet(f"color: {pal['text_soft']}; font-size: 10.5px;")
+            ui["dz_lbl"].setStyleSheet(f"color: {pal['accent_bright']}; font-weight: 700;")
+            ui["out_lbl"].setStyleSheet(f"color: {pal['accent3']}; font-weight: 700;")
+            self._apply_stick_badge_style(side, pal)
+
+        for ui in self._trig_ui.values():
+            ui["title_lbl"].setStyleSheet(f"font-weight: 700; font-size: 12px; color: {pal['text']};")
+            ui["badge"].setStyleSheet(f"color: {pal['accent_bright']}; font-weight: 700; font-size: 11.5px;")
+            ui["max_lbl"].setStyleSheet(f"color: {pal['accent_bright']}; font-weight: 700;")
+
+        self._e_intro_lbl.setStyleSheet(f"color: {pal['muted']}; font-size: 11px;")
+        edge_box_qss = (
+            f"background-color: {pal['inset_bg']}; border: 1px solid {pal['border']}; "
+            f"border-radius: 6px; padding: 8px; color: {pal['text']}; font-size: 11px;"
+        )
+        self._edge_l_lbl.setStyleSheet(edge_box_qss)
+        self._edge_r_lbl.setStyleSheet(edge_box_qss)
+
+        self._apply_hw_badge_style(pal)
+        self._apply_dirty_style(pal)
+
+    def _apply_hw_badge_style(self, pal: dict[str, str] | None = None) -> None:
+        pal = pal or theme.current()
+        if self._hw_connected:
+            self._hw_badge.setStyleSheet(
+                f"background-color: {pal['accent_dim_bg']}; border: 1px solid {pal['ok']}; "
+                f"border-radius: 5px; padding: 3px 8px; color: {pal['accent_dim_fg']}; "
+                "font-size: 11px; font-weight: 700;"
+            )
+        else:
+            self._hw_badge.setStyleSheet(
+                f"background-color: {pal['inset_bg']}; border: 1px solid {pal['border']}; "
+                f"border-radius: 5px; padding: 3px 8px; color: {pal['muted']}; "
+                "font-size: 11px; font-weight: 600;"
+            )
+
+    def _apply_dirty_style(self, pal: dict[str, str] | None = None) -> None:
+        pal = pal or theme.current()
+        col = pal["warn"] if self._dirty else pal["muted"]
+        self._dirty_lbl.setStyleSheet(
+            f"color: {col}; font-size: 11px; font-weight: 700; "
+            "background: transparent; border: none;"
+        )
+
+    def _apply_stick_badge_style(self, side: str, pal: dict[str, str] | None = None) -> None:
+        pal = pal or theme.current()
+        ui = self._stick_ui.get(side)
+        if not ui:
+            return
+        st = self._stick_badge_state.get(side, "off")
+        if st == "ok":
+            ui["status_badge"].setStyleSheet(f"color: {pal['ok']}; font-size: 11px; font-weight: 700;")
+        elif st == "warn":
+            ui["status_badge"].setStyleSheet(f"color: {pal['warn']}; font-size: 11px; font-weight: 700;")
+        else:
+            ui["status_badge"].setStyleSheet(f"color: {pal['muted']}; font-size: 11px; font-weight: 600;")
 
     # ── Selection & Camera Framing ──
     def toggle_edge_test(self) -> None:
@@ -1194,10 +1265,7 @@ class GunsmithStageWidget(QWidget):
     def set_dirty_state(self, dirty: bool, saving_text: str = "Todo guardado") -> None:
         self._dirty = dirty
         self._dirty_lbl.setText("Cambios sin aplicar" if dirty else saving_text)
-        self._dirty_lbl.setStyleSheet(
-            f"color: {'#FBBF24' if dirty else '#94A3B8'}; font-size: 11px; font-weight: 700; "
-            "background: transparent; border: none;"
-        )
+        self._apply_dirty_style()
         self._btn_revert.setEnabled(dirty)
         self._btn_apply.setEnabled(True)
 
@@ -1225,24 +1293,19 @@ class GunsmithStageWidget(QWidget):
         self._refresh_family_labels()
         hz_txt = f"{round(state.poll_hz)} Hz" if state.poll_hz > 0 else "0 Hz"
         self._hz_badge.setText(hz_txt)
-        if state.mode == "disconnected":
+        connected = state.mode != "disconnected"
+        if not connected:
             self._hw_badge.setText("Sin mando físico")
-            self._hw_badge.setStyleSheet(
-                "background-color: #070A0F; border: 1px solid #334155; border-radius: 5px; "
-                "padding: 3px 8px; color: #94A3B8; font-size: 11px; font-weight: 600;"
-            )
         else:
             name = (state.physical_name or state.virtual_name or "Mando").strip()
             if len(name) > 26:
                 name = name[:25] + "…"
             self._hw_badge.setText(f"● {name}")
-            self._hw_badge.setStyleSheet(
-                "background-color: #052E24; border: 1px solid #10B981; border-radius: 5px; "
-                "padding: 3px 8px; color: #A7F3D0; font-size: 11px; font-weight: 700;"
-            )
+        if connected != self._hw_connected:
+            self._hw_connected = connected
+            self._apply_hw_badge_style()
 
         cfg = self._config
-        connected = state.mode != "disconnected"
         if state.mode in ("virtual", "simulated"):
             out_lx, out_ly = state.out_lx, state.out_ly
             out_rx, out_ry = state.out_rx, state.out_ry
@@ -1267,13 +1330,16 @@ class GunsmithStageWidget(QWidget):
             badge = ui["status_badge"]
             if not connected:
                 badge.setText("Sin señal")
-                badge.setStyleSheet("color: #64748B; font-size: 11px; font-weight: 600;")
+                new_st = "off"
             elif abs(ox) < 250 and abs(oy) < 250:
                 badge.setText("✓ Estable en centro")
-                badge.setStyleSheet("color: #10B981; font-size: 11px; font-weight: 700;")
+                new_st = "ok"
             else:
                 badge.setText("↗ En movimiento")
-                badge.setStyleSheet("color: #FBBF24; font-size: 11px; font-weight: 700;")
+                new_st = "warn"
+            if new_st != self._stick_badge_state.get(side):
+                self._stick_badge_state[side] = new_st
+                self._apply_stick_badge_style(side)
 
         lt_raw = state.raw_lt if state.mode != "simulated" and state.physical_path else state.lt
         rt_raw = state.raw_rt if state.mode != "simulated" and state.physical_path else state.rt

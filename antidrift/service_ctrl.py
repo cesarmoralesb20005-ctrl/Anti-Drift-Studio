@@ -141,61 +141,115 @@ def get_service_logs(lines: int = 35, service_name: str = SERVICE_NAME) -> str:
     return err or "Sin registros recientes en journalctl."
 
 
-def check_sdl_ignore_env(vid_pid: str | None = None) -> tuple[bool, str]:
-    """Check whether SDL_GAMECONTROLLER_IGNORE_DEVICES hides the active physical pad."""
-    if not ENV_CONFIG_PATH.exists():
+def _parse_env_vars(text: str) -> dict[str, list[str]]:
+    parsed: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        parsed[k.strip()] = [t.strip() for t in v.split(",") if t.strip()]
+    return parsed
+
+
+def check_sdl_ignore_env(
+    vid_pid: str | None = None,
+    env_path: Path | None = None,
+) -> tuple[bool, str]:
+    """Check whether SDL_GAMECONTROLLER_IGNORE_DEVICES (and hidraw filter) hides the physical pad."""
+    target = env_path or ENV_CONFIG_PATH
+    if not target.exists():
         return (
             False,
-            f"No configurado ({ENV_CONFIG_PATH}); algunos juegos podrían ver 2 mandos.",
+            f"No configurado ({target}); algunos juegos podrían ver 2 o 3 mandos.",
         )
-    content = ENV_CONFIG_PATH.read_text(encoding="utf-8", errors="replace").strip()
+    content = target.read_text(encoding="utf-8", errors="replace").strip()
+    vars_map = _parse_env_vars(content)
+    sdl_tokens = {t.upper() for t in vars_map.get("SDL_GAMECONTROLLER_IGNORE_DEVICES", ())}
+    hidraw_tokens = {t.upper() for t in vars_map.get("PROTON_DISABLE_HIDRAW", ())}
     if vid_pid and ":" in vid_pid:
         vid, pid = vid_pid.split(":", 1)
         token = f"0X{vid.upper()}/0X{pid.upper()}"
-        if token in content.upper():
-            return True, content
-        return (
-            False,
-            f"Falta agregar tu mando actual ({token}) al filtro SDL.",
-        )
-    if "SDL_GAMECONTROLLER_IGNORE_DEVICES=" in content:
+        if token not in sdl_tokens:
+            return (
+                False,
+                f"Falta agregar tu mando actual ({token}) al filtro SDL.",
+            )
+        if token not in hidraw_tokens and "1" not in hidraw_tokens:
+            return (
+                False,
+                f"Falta agregar {token} a PROTON_DISABLE_HIDRAW para evitar doble/triple mando en Proton.",
+            )
+        return True, content
+    if sdl_tokens:
         return True, content
     return False, f"Archivo sin regla SDL: {content}"
 
 
-def ensure_sdl_ignore_device(vid_pid: str | None) -> tuple[bool, str]:
-    """Add active controller VID:PID to SDL_GAMECONTROLLER_IGNORE_DEVICES cleanly."""
+def ensure_sdl_ignore_device(
+    vid_pid: str | None,
+    env_path: Path | None = None,
+) -> tuple[bool, str]:
+    """Add active controller VID:PID to SDL_GAMECONTROLLER_IGNORE_DEVICES and PROTON_DISABLE_HIDRAW."""
     if not vid_pid or ":" not in vid_pid:
         return False, "Conecta primero un mando físico para detectar su ID USB/Bluetooth."
     vid, pid = vid_pid.split(":", 1)
     token = f"0x{vid.upper()}/0x{pid.upper()}"
 
-    existing_tokens: list[str] = []
-    if ENV_CONFIG_PATH.exists():
-        for line in ENV_CONFIG_PATH.read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.startswith("SDL_GAMECONTROLLER_IGNORE_DEVICES="):
-                val = line.split("=", 1)[1].strip()
-                existing_tokens = [t.strip() for t in val.split(",") if t.strip()]
-                break
+    target = env_path or ENV_CONFIG_PATH
+    vars_map = (
+        _parse_env_vars(target.read_text(encoding="utf-8", errors="replace"))
+        if target.exists()
+        else {}
+    )
+    sdl_tokens = list(vars_map.get("SDL_GAMECONTROLLER_IGNORE_DEVICES", ()))
+    if token.upper() not in {t.upper() for t in sdl_tokens}:
+        sdl_tokens.append(token)
 
-    if token.upper() not in {t.upper() for t in existing_tokens}:
-        existing_tokens.append(token)
+    hidraw_tokens = list(vars_map.get("PROTON_DISABLE_HIDRAW", ()))
+    for t in sdl_tokens:
+        if t.upper() not in {h.upper() for h in hidraw_tokens}:
+            hidraw_tokens.append(t)
 
-    ENV_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    ENV_CONFIG_PATH.write_text(
-        f"SDL_GAMECONTROLLER_IGNORE_DEVICES={','.join(existing_tokens)}\n",
+    sdl_val = ",".join(sdl_tokens)
+    hidraw_val = ",".join(hidraw_tokens)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        f"SDL_GAMECONTROLLER_IGNORE_DEVICES={sdl_val}\n"
+        f"PROTON_DISABLE_HIDRAW={hidraw_val}\n",
         encoding="utf-8",
     )
+
+    if env_path is None:
+        # Refresh systemd user environment when modifying real user config so
+        # newly launched games/launchers inherit both filters without full logout.
+        try:
+            subprocess.run(
+                [
+                    "systemctl",
+                    "--user",
+                    "set-environment",
+                    f"SDL_GAMECONTROLLER_IGNORE_DEVICES={sdl_val}",
+                    f"PROTON_DISABLE_HIDRAW={hidraw_val}",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+        except OSError:
+            pass
+
     return (
         True,
-        f"Filtro actualizado con {token}. Reinicia el juego o tu sesión si ya estaba abierto.",
+        f"Filtro actualizado con {token} (SDL + PROTON_DISABLE_HIDRAW). Reinicia el juego/launcher si ya estaba abierto.",
     )
 
 
 def check_uinput_access() -> tuple[bool, str]:
     """Check whether /dev/uinput exists and is writable by current user."""
     if not os.path.exists("/dev/uinput"):
-        return False, "No existe /dev/uinput (falta módulo kernel uinput)."
+        return False, "No existe /dev/uinput (falta cargar el módulo kernel uinput: sudo modprobe uinput)."
     if os.access("/dev/uinput", os.W_OK):
         return True, "Permiso correcto en /dev/uinput."
     return False, "Sin permiso de escritura en /dev/uinput (ejecuta install.sh para regla udev)."

@@ -35,32 +35,32 @@ install_system_packages() {
         run_as_root apt-get update
         run_as_root apt-get install -y \
             gcc libc6-dev python3 python3-venv python3-pip \
-            flatpak pulseaudio-utils pipewire-bin \
+            flatpak pulseaudio-utils pipewire-bin libspeexdsp1 \
             libxcb-cursor0 libegl1 libgl1 curl unzip
     elif command -v pacman >/dev/null 2>&1; then
-        echo "Distro Arch/Manjaro detectada: instalando paquetes base..."
+        echo "Distro Arch/CachyOS/Manjaro detectada: instalando paquetes base..."
         run_as_root pacman -S --needed --noconfirm \
-            gcc python flatpak libpulse pipewire \
+            gcc python flatpak libpulse pipewire speexdsp \
             libxcb xcb-util-cursor libglvnd curl unzip
     elif command -v dnf >/dev/null 2>&1; then
         echo "Distro Fedora/RHEL detectada: instalando paquetes base..."
         run_as_root dnf install -y \
-            gcc python3 python3-pip flatpak pulseaudio-utils pipewire-utils \
+            gcc python3 python3-pip flatpak pulseaudio-utils pipewire-utils speexdsp \
             xcb-util-cursor mesa-libEGL mesa-libGL curl unzip
     elif command -v zypper >/dev/null 2>&1; then
         echo "Distro openSUSE detectada: instalando paquetes base..."
         run_as_root zypper --non-interactive install \
-            gcc python3 python3-pip flatpak pulseaudio-utils pipewire-tools \
+            gcc python3 python3-pip flatpak pulseaudio-utils pipewire-tools speexdsp \
             libxcb-cursor0 Mesa-libEGL1 Mesa-libGL1 curl unzip
     elif command -v xbps-install >/dev/null 2>&1; then
         echo "Distro Void Linux detectada: instalando paquetes base..."
         run_as_root xbps-install -Sy \
-            gcc python3 python3-pip flatpak pulseaudio-utils pipewire \
+            gcc python3 python3-pip flatpak pulseaudio-utils pipewire speexdsp \
             xcb-util-cursor MesaLib curl unzip
     elif command -v apk >/dev/null 2>&1; then
         echo "Distro Alpine detectada: instalando paquetes base..."
         run_as_root apk add \
-            gcc musl-dev python3 py3-pip flatpak pulseaudio-utils pipewire \
+            gcc musl-dev python3 py3-pip flatpak pulseaudio-utils pipewire speexdsp \
             xcb-util-cursor mesa-egl mesa-gl curl unzip
     else
         echo "Distro no reconocida automáticamente ($id_line). Instala manualmente: gcc, python3, flatpak, pulseaudio-utils." >&2
@@ -76,6 +76,9 @@ for cmd in gcc python3 flatpak pactl; do
     fi
 done
 if ! command -v parec >/dev/null 2>&1 && ! command -v pw-record >/dev/null 2>&1; then
+    NEED_SYS=1
+fi
+if [ ! -e /usr/lib/libspeexdsp.so.1 ] && [ ! -e /usr/lib64/libspeexdsp.so.1 ] && [ ! -e /usr/lib/x86_64-linux-gnu/libspeexdsp.so.1 ]; then
     NEED_SYS=1
 fi
 if command -v python3 >/dev/null 2>&1 && ! python3 -c "import venv" >/dev/null 2>&1; then
@@ -115,7 +118,7 @@ if command -v systemctl >/dev/null 2>&1; then
 fi
 
 echo "[3/5] Preparando entorno Python (PySide6, Vosk, Jeepney)..."
-if python3 -c "import PySide6, vosk, jeepney" >/dev/null 2>&1; then
+if python3 -c "import PySide6.QtWidgets, PySide6.QtQuickWidgets, PySide6.QtQuick3D, vosk, jeepney" >/dev/null 2>&1; then
     echo "Dependencias Python ya disponibles en el sistema."
 else
     if [ ! -d "$PROJECT_DIR/.venv" ]; then
@@ -168,7 +171,7 @@ fi
 
 if [ ! -d "$MODELS_DIR/vosk-model-small-es-0.42" ]; then
     echo "Descargando modelo de voz offline español (~38 MB)..."
-    "$PROJECT_DIR/.venv/bin/python" -m antidrift.deps --install || true
+    "$CLIPS_PY" -m antidrift.deps --install || true
 fi
 
 chmod +x "$PROJECT_DIR/run.sh"
@@ -194,11 +197,11 @@ Terminal=false
 Categories=Utility;Game;Settings;
 EOF
 
-if [ ! -w /dev/uinput ]; then
+if [ ! -e /dev/uinput ] || [ ! -w /dev/uinput ]; then
     echo ""
-    echo "AVISO: Tu usuario no tiene permiso de escritura en /dev/uinput."
-    echo "Ejecuta una vez este comando con sudo para habilitar mandos virtuales:"
-    echo "  echo 'KERNEL==\"uinput\", MODE=\"0660\", GROUP=\"input\", TAG+=\"uaccess\"' | sudo tee /etc/udev/rules.d/99-antidrift-uinput.rules && sudo usermod -aG input \"\$USER\" && sudo udevadm control --reload-rules && sudo udevadm trigger"
+    echo "AVISO: /dev/uinput no existe o tu usuario no tiene permiso de escritura."
+    echo "Ejecuta una vez este comando con sudo (habilita módulo uinput y regla udev):"
+    echo "  sudo modprobe uinput && echo 'uinput' | sudo tee /etc/modules-load.d/antidrift-uinput.conf && echo 'KERNEL==\"uinput\", MODE=\"0660\", GROUP=\"input\", TAG+=\"uaccess\"' | sudo tee /etc/udev/rules.d/99-antidrift-uinput.rules && sudo usermod -aG input \"\$USER\" && sudo udevadm control --reload-rules && sudo udevadm trigger"
 fi
 
 echo ""

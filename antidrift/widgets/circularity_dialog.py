@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import weakref
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import theme
 from ..config import normalize_axis
 from ..evdev_reader import ControllerState
 
@@ -75,6 +77,7 @@ class _CircularityCanvas(QWidget):
         return compute_circularity_metrics(self._sectors)
 
     def paintEvent(self, event) -> None:
+        t = theme.current()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         side = min(float(self.width()), float(self.height())) - 16.0
@@ -87,11 +90,13 @@ class _CircularityCanvas(QWidget):
         c = rect.center()
         rad = side * 0.42
 
-        p.setPen(QPen(QColor("#32353E"), 1.3))
-        p.setBrush(QColor("#121316"))
+        p.setPen(QPen(QColor(t["border"]), 1.3))
+        p.setBrush(QColor(t["inset_bg"]))
         p.drawRoundedRect(rect, 10, 10)
 
-        p.setPen(QPen(QColor(154, 158, 168, 55), 1.0, Qt.DashLine))
+        dash_col = QColor(t["muted"])
+        dash_col.setAlpha(60)
+        p.setPen(QPen(dash_col, 1.0, Qt.DashLine))
         p.setBrush(Qt.NoBrush)
         p.drawEllipse(c, rad, rad)
         p.drawLine(QPointF(c.x() - rad, c.y()), QPointF(c.x() + rad, c.y()))
@@ -104,15 +109,15 @@ class _CircularityCanvas(QWidget):
             pt = QPointF(c.x() + math.cos(ang) * val * rad, c.y() + math.sin(ang) * val * rad)
             good = 0.90 <= val <= 1.12
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#548C6E") if good else QColor("#C59B57"))
+            p.setBrush(QColor(t["ok"]) if good else QColor(t["warn"]))
             p.drawEllipse(pt, 4.0, 4.0)
 
         cur_pt = QPointF(c.x() + self._cur_x * rad, c.y() + self._cur_y * rad)
-        p.setPen(QPen(QColor("#EFEFE9"), 1.4))
-        p.setBrush(QColor("#5680AD"))
+        p.setPen(QPen(QColor(t["text"]), 1.4))
+        p.setBrush(QColor(t["accent_bright"]))
         p.drawEllipse(cur_pt, 5.0, 5.0)
 
-        p.setPen(QColor("#9A9EA8"))
+        p.setPen(QColor(t["muted"]))
         p.setFont(QFont("Sans Serif", 9, QFont.Bold))
         p.drawText(
             QRectF(rect.left() + 8, rect.top() + 6, rect.width() - 16, 18),
@@ -138,13 +143,13 @@ class CircularityTestDialog(QDialog):
         lay.setContentsMargins(14, 14, 14, 14)
         lay.setSpacing(10)
 
-        intro = QLabel(
+        self._intro = QLabel(
             "Gira ambas palancas lentamente por todo el borde exterior durante 3–4 segundos.\n"
             "Si tu mando gastado no llega al 100% en los bordes, aquí puedes compensar el alcance (Anti-Slowturn)."
         )
-        intro.setWordWrap(True)
-        intro.setStyleSheet("color: #9A9EA8; font-size: 12.5px;")
-        lay.addWidget(intro)
+        self._intro.setWordWrap(True)
+        self._intro.setProperty("tone", "muted")
+        lay.addWidget(self._intro)
 
         plots_row = QHBoxLayout()
         plots_row.setSpacing(12)
@@ -155,7 +160,6 @@ class CircularityTestDialog(QDialog):
         self._l_canvas = _CircularityCanvas("Palanca Izquierda (L)")
         self._l_stats = QLabel("Gira la palanca por el borde...")
         self._l_stats.setAlignment(Qt.AlignCenter)
-        self._l_stats.setStyleSheet("color: #D8D8D2; font-size: 12px;")
         l_lay.addWidget(self._l_canvas)
         l_lay.addWidget(self._l_stats)
 
@@ -165,7 +169,6 @@ class CircularityTestDialog(QDialog):
         self._r_canvas = _CircularityCanvas("Palanca Derecha (R)")
         self._r_stats = QLabel("Gira la palanca por el borde...")
         self._r_stats.setAlignment(Qt.AlignCenter)
-        self._r_stats.setStyleSheet("color: #D8D8D2; font-size: 12px;")
         r_lay.addWidget(self._r_canvas)
         r_lay.addWidget(self._r_stats)
 
@@ -188,6 +191,25 @@ class CircularityTestDialog(QDialog):
         btn_close.clicked.connect(self.accept)
         btn_row.addWidget(btn_close)
         lay.addLayout(btn_row)
+
+        self._apply_theme(theme.current())
+        dlg_ref = weakref.ref(self)
+
+        def _on_theme(pal: dict[str, str]) -> None:
+            dlg = dlg_ref()
+            if dlg is None:
+                raise RuntimeError("CircularityTestDialog deleted")
+            dlg._apply_theme(pal)
+
+        theme.on_change(_on_theme)
+
+    def _apply_theme(self, pal: dict[str, str]) -> None:
+        self._intro.setStyleSheet(f"color: {pal['muted']}; font-size: 12.5px;")
+        stats_css = f"color: {pal['text_soft']}; font-size: 12px;"
+        self._l_stats.setStyleSheet(stats_css)
+        self._r_stats.setStyleSheet(stats_css)
+        self._l_canvas.update()
+        self._r_canvas.update()
 
     def feed_state(self, state: ControllerState) -> None:
         if state.mode == "disconnected":

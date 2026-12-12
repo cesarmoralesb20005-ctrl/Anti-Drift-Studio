@@ -975,6 +975,7 @@ typedef struct {
     int handbrake_code;
     int use_generic_joy_btns;
     int use_ds4_hid_btns;
+    int use_playstation_btns;
     int use_dpad_btns;
     int wheel_use_gear_shifters;
     int has_ff_rumble;
@@ -1020,9 +1021,12 @@ static HardwareMap probe_hardware_map(int src_fd, int src_is_rw) {
     unsigned char abs_bits[8] = {0};
     unsigned char ff_bits[16] = {0};
     char dev_name[160] = {0};
+    struct input_id gid;
+    memset(&gid, 0, sizeof(gid));
     ioctl(src_fd, EVIOCGBIT(EV_KEY, sizeof(key_bits)), key_bits);
     ioctl(src_fd, EVIOCGBIT(EV_ABS, sizeof(abs_bits)), abs_bits);
     ioctl(src_fd, EVIOCGNAME(sizeof(dev_name)), dev_name);
+    ioctl(src_fd, EVIOCGID, &gid);
     if (src_is_rw && ioctl(src_fd, EVIOCGBIT(EV_FF, sizeof(ff_bits)), ff_bits) >= 0) {
         hm.has_ff_rumble = bit_is_set(ff_bits, FF_RUMBLE);
     }
@@ -1137,6 +1141,14 @@ static HardwareMap probe_hardware_map(int src_fd, int src_is_rw) {
     if (!bit_is_set(key_bits, BTN_SOUTH) && bit_is_set(key_bits, BTN_TRIGGER)) {
         hm.use_generic_joy_btns = 1;
     }
+    if (!hm.is_wheel && !hm.use_ds4_hid_btns && !hm.use_generic_joy_btns &&
+        gid.vendor == 0x054c &&
+        bit_is_set(key_bits, BTN_SOUTH) && bit_is_set(key_bits, BTN_EAST) &&
+        bit_is_set(key_bits, BTN_NORTH) && bit_is_set(key_bits, BTN_WEST)) {
+        /* hid-playstation / hid-sony report Triangle on BTN_NORTH (307) and Square on BTN_WEST (308);
+         * Xbox xpad/uinput place X (left) on 307 and Y (top) on 308. */
+        hm.use_playstation_btns = 1;
+    }
     if (!bit_is_set(abs_bits, ABS_HAT0X) && bit_is_set(key_bits, BTN_DPAD_UP)) {
         hm.use_dpad_btns = 1;
     }
@@ -1187,6 +1199,12 @@ static int translate_generic_button(int code) {
         case 300: return 316;
         default: return -1;
     }
+}
+
+static int translate_playstation_button(int code) {
+    if (code == BTN_NORTH) return BTN_WEST; /* 307 Triangle -> 308 Xbox Y */
+    if (code == BTN_WEST) return BTN_NORTH; /* 308 Square   -> 307 Xbox X */
+    return code;
 }
 
 static int apply_nintendo_swap(int code, int swap_nintendo) {
@@ -2281,6 +2299,8 @@ static int process_pad_events(PadInstance *pad) {
                     target_code = translate_ds4_hid_button(ev.code);
                 } else if (hm->use_generic_joy_btns) {
                     target_code = translate_generic_button(ev.code);
+                } else if (hm->use_playstation_btns) {
+                    target_code = translate_playstation_button(ev.code);
                 }
                 target_code = apply_nintendo_swap(target_code, cfg->swap_nintendo);
                 int idx = std_key_index(target_code);

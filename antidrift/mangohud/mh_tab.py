@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import weakref
 from collections import deque
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QThread, QTimer, Qt, Signal
@@ -30,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import theme
 from ..deps import detect_distro, has_mangohud, install_optional_dependency
 from ..widgets.fit_scroll import FitWidthScrollArea
 from .mh_backend import (
@@ -258,13 +260,14 @@ class MangoHudPreviewWidget(QWidget):
         return rows[: (5 if c.horizontal else 12)]
 
     def paintEvent(self, _event) -> None:
+        t = theme.current()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setRenderHint(QPainter.TextAntialiasing, True)
 
         outer = QRectF(self.rect()).adjusted(2, 2, -2, -2)
-        p.setPen(QPen(QColor("#232934"), 1.2))
-        p.setBrush(QColor("#0A0D12"))
+        p.setPen(QPen(QColor(t["border"]), 1.2))
+        p.setBrush(QColor(t["inset_bg"]))
         p.drawRoundedRect(outer, 10, 10)
 
         footer_h = 20.0
@@ -272,7 +275,9 @@ class MangoHudPreviewWidget(QWidget):
 
         # Animated subtle radar / viewport backdrop so preview is clearly live
         cx, cy = viewport.center().x(), viewport.center().y()
-        p.setPen(QPen(QColor(255, 255, 255, 14), 1.0))
+        cross_col = QColor(t["muted"])
+        cross_col.setAlpha(45)
+        p.setPen(QPen(cross_col, 1.0))
         p.drawLine(QPointF(viewport.left() + 12, cy), QPointF(viewport.right() - 12, cy))
         p.drawLine(QPointF(cx, viewport.top() + 10), QPointF(cx, viewport.bottom() - 10))
         p.drawEllipse(QPointF(cx, cy), 40.0, 24.0)
@@ -280,17 +285,23 @@ class MangoHudPreviewWidget(QWidget):
         angle = (self._tick * 0.42) % (2.0 * math.pi)
         dot_x = cx + math.cos(angle) * 34.0
         dot_y = cy + math.sin(angle) * 18.0
-        p.setPen(QPen(QColor(16, 185, 129, 75), 1.2))
+        sweep_col = QColor(t["accent_bright"])
+        sweep_col.setAlpha(90)
+        p.setPen(QPen(sweep_col, 1.2))
         p.drawLine(QPointF(cx, cy), QPointF(dot_x, dot_y))
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(16, 185, 129, 140))
+        dot_col = QColor(t["accent_bright"])
+        dot_col.setAlpha(165)
+        p.setBrush(dot_col)
         p.drawEllipse(QPointF(dot_x, dot_y), 3.0, 3.0)
 
         # Bottom live telemetry status strip (never overlaps HUD box)
         pulse_alpha = 230 if (self._tick % 2 == 0) else 120
-        p.setBrush(QColor(16, 185, 129, pulse_alpha))
+        live_col = QColor(t["ok"])
+        live_col.setAlpha(pulse_alpha)
+        p.setBrush(live_col)
         p.drawEllipse(QPointF(outer.left() + 14.0, outer.bottom() - 10.0), 3.2, 3.2)
-        p.setPen(QColor("#64748B"))
+        p.setPen(QColor(t["muted"]))
         p.setFont(QFont("JetBrains Mono", 8))
         mode_tag = {
             "off": "MODO MANUAL",
@@ -338,7 +349,9 @@ class MangoHudPreviewWidget(QWidget):
         box = QRectF(bx, by, box_w, box_h)
 
         bg = QColor(12, 15, 20, round(self._cfg.background_alpha * 235))
-        p.setPen(QPen(QColor(16, 185, 129, round(self._cfg.alpha * 145)), 1.0))
+        hud_border = QColor(t["accent_bright"])
+        hud_border.setAlpha(round(self._cfg.alpha * 145))
+        p.setPen(QPen(hud_border, 1.0))
         p.setBrush(bg)
         p.drawRoundedRect(box, float(self._cfg.round_corners), float(self._cfg.round_corners))
 
@@ -463,7 +476,21 @@ class MangoHudTabWidget(QWidget):
         self._pick_thread: _WindowPickThread | None = None
         self._wheel_guard = _NoWheelFilter(self)
         self._rule_adv_widgets: list[QWidget] = []
+        self._rule_state_labels: list[tuple[QLabel, str]] = []
+        self._section_subheaders: list[tuple[QLabel, str]] = []
+        self._install_tone = "muted"
+        self._save_status_tone = "muted"
         self._build_ui()
+        self._apply_theme(theme.current())
+        tab_ref = weakref.ref(self)
+
+        def _on_theme(pal: dict[str, str]) -> None:
+            tab = tab_ref()
+            if tab is None:
+                raise RuntimeError("MangoHudTabWidget deleted")
+            tab._apply_theme(pal)
+
+        theme.on_change(_on_theme)
         self._apply_config_to_widgets()
         self.refresh_installation_status()
 
@@ -505,7 +532,7 @@ class MangoHudTabWidget(QWidget):
         st_title.setObjectName("SectionTitle")
         self._install_status_lbl = QLabel("Comprobando MangoHud...")
         self._install_status_lbl.setWordWrap(True)
-        self._install_status_lbl.setObjectName("MutedNote")
+        self._install_status_lbl.setProperty("tone", "muted")
         st_txt.addWidget(st_title)
         st_txt.addWidget(self._install_status_lbl)
         st_lay.addLayout(st_txt, 1)
@@ -773,7 +800,7 @@ class MangoHudTabWidget(QWidget):
         adv_lay.addLayout(opt_row)
 
         met_title = QLabel("Métricas personalizadas y teclas rápidas")
-        met_title.setStyleSheet("color: #E2E8F0; font-weight: 700; font-size: 12.5px;")
+        self._section_subheaders.append((met_title, "12.5px"))
         adv_lay.addWidget(met_title)
 
         cols = QHBoxLayout()
@@ -783,7 +810,7 @@ class MangoHudTabWidget(QWidget):
             col = QVBoxLayout()
             col.setSpacing(4)
             gl = QLabel(group_title)
-            gl.setStyleSheet("color: #E2E8F0; font-weight: 700; font-size: 12px;")
+            self._section_subheaders.append((gl, "12px"))
             col.addWidget(gl)
             for key, label in items:
                 chk = QCheckBox(label)
@@ -823,7 +850,7 @@ class MangoHudTabWidget(QWidget):
         fl.setSpacing(8)
         self._save_status_lbl = QLabel("")
         self._save_status_lbl.setWordWrap(True)
-        self._save_status_lbl.setObjectName("MutedNote")
+        self._save_status_lbl.setProperty("tone", "muted")
         fl.addWidget(self._save_status_lbl, 1)
         btn_apply = QPushButton("Guardar y aplicar MangoHud")
         btn_apply.setObjectName("PrimaryBtn")
@@ -832,6 +859,32 @@ class MangoHudTabWidget(QWidget):
         outer.addWidget(footer)
 
         self.refresh_open_windows()
+
+    # -- Theme Helpers --
+
+    @staticmethod
+    def _apply_tone_label(lbl: QLabel, tone: str, font_size: str, bold: bool, pal: dict[str, str]) -> None:
+        lbl.setProperty("tone", tone)
+        col = pal.get(tone, pal["muted"])
+        weight = " font-weight: 600;" if bold else ""
+        lbl.setStyleSheet(f"color: {col}; font-size: {font_size};{weight}")
+        lbl.style().unpolish(lbl)
+        lbl.style().polish(lbl)
+
+    def _apply_theme(self, pal: dict[str, str]) -> None:
+        for lbl, size in self._section_subheaders:
+            lbl.setStyleSheet(f"color: {pal['text']}; font-weight: 700; font-size: {size};")
+        self._apply_tone_label(self._install_status_lbl, self._install_tone, "12.5px", False, pal)
+        self._apply_tone_label(self._save_status_lbl, self._save_status_tone, "12px", False, pal)
+        for state_lbl, tone in self._rule_state_labels:
+            self._apply_tone_label(state_lbl, tone, "11px", tone != "muted", pal)
+        if hasattr(self, "_preview"):
+            self._preview.update()
+
+    def _set_save_status(self, text: str, tone: str = "muted") -> None:
+        self._save_status_tone = tone
+        self._save_status_lbl.setText(text)
+        self._apply_tone_label(self._save_status_lbl, tone, "12px", False, theme.current())
 
     # -- Status & Distro Installation --
 
@@ -843,7 +896,7 @@ class MangoHudTabWidget(QWidget):
             self._install_status_lbl.setText(
                 f"MangoHud listo ({ver}) · Sistema: {distro.pretty_name}"
             )
-            self._install_status_lbl.setStyleSheet("color: #34D399; font-size: 12.5px;")
+            self._install_tone = "ok"
             self._btn_install_mh.setVisible(False)
             self._btn_install_mh.setEnabled(False)
         else:
@@ -851,10 +904,13 @@ class MangoHudTabWidget(QWidget):
                 f"Falta instalar MangoHud ({distro.pretty_name} · {distro.pkg_manager}). "
                 "Pulsa el botón para instalarlo automáticamente."
             )
-            self._install_status_lbl.setStyleSheet("color: #FBBF24; font-size: 12.5px;")
+            self._install_tone = "warn"
             self._btn_install_mh.setText(f"Instalar MangoHud ({distro.pkg_manager})")
             self._btn_install_mh.setVisible(True)
             self._btn_install_mh.setEnabled(True)
+        self._apply_tone_label(
+            self._install_status_lbl, self._install_tone, "12.5px", False, theme.current()
+        )
 
     def _on_advanced_toggled(self, open_adv: bool) -> None:
         self._advanced_panel.setVisible(bool(open_adv))
@@ -877,7 +933,7 @@ class MangoHudTabWidget(QWidget):
         self.refresh_installation_status()
         self.dependencies_changed.emit()
         if ok:
-            self._save_status_lbl.setText(msg)
+            self._set_save_status(msg, tone="ok")
         else:
             QMessageBox.warning(self, "Instalar MangoHud", msg)
 
@@ -952,14 +1008,14 @@ class MangoHudTabWidget(QWidget):
         self._btn_pick_click.setEnabled(True)
         self._btn_pick_click.setText("Capturar al enfocar")
         if win is None:
-            self._save_status_lbl.setText(msg)
+            self._set_save_status(msg, tone="muted")
             self.refresh_open_windows()
             return
         self._add_or_enable_rule(win.title, win.process_name, win.exec_cmd)
         self.refresh_open_windows()
         self.save_and_apply()
         if win.hud_loaded:
-            self._save_status_lbl.setText(f"{msg} · HUD cargado en vivo.")
+            self._set_save_status(f"{msg} · HUD cargado en vivo.", tone="ok")
 
     def _on_add_detected_window(self) -> None:
         win = self._detected_combo.currentData()
@@ -1002,6 +1058,7 @@ class MangoHudTabWidget(QWidget):
 
     def _rebuild_rules_list(self) -> None:
         self._rule_adv_widgets.clear()
+        self._rule_state_labels.clear()
         while self._rules_container.count():
             item = self._rules_container.takeAt(0)
             w = item.widget()
@@ -1011,11 +1068,10 @@ class MangoHudTabWidget(QWidget):
         adv_open = self._adv_toggle_btn.isChecked() if hasattr(self, "_adv_toggle_btn") else False
         has_rules = bool(self._config.window_rules)
         self._rules_empty_lbl.setVisible(not has_rules)
+        pal = theme.current()
         for idx, rule in enumerate(self._config.window_rules):
             row_frame = QFrame()
-            row_frame.setStyleSheet(
-                "background-color: #0B0E14; border: 1px solid #1E2630; border-radius: 7px;"
-            )
+            row_frame.setObjectName("InsetRow")
             rlay = QHBoxLayout(row_frame)
             rlay.setContentsMargins(10, 6, 10, 6)
             rlay.setSpacing(8)
@@ -1029,13 +1085,15 @@ class MangoHudTabWidget(QWidget):
             state_lbl = QLabel()
             if is_open and is_hud:
                 state_lbl.setText("Activo en vivo")
-                state_lbl.setStyleSheet("color: #34D399; font-size: 11px; font-weight: 600;")
+                state_tone = "ok"
             elif is_open:
                 state_lbl.setText("Abierta sin HUD: cierra y vuelve a abrir")
-                state_lbl.setStyleSheet("color: #FBBF24; font-size: 11px; font-weight: 600;")
+                state_tone = "warn"
             else:
                 state_lbl.setText("Listo al abrir")
-                state_lbl.setStyleSheet("color: #64748B; font-size: 11px;")
+                state_tone = "muted"
+            self._apply_tone_label(state_lbl, state_tone, "11px", state_tone != "muted", pal)
+            self._rule_state_labels.append((state_lbl, state_tone))
             rlay.addWidget(state_lbl)
 
             pos_combo = QComboBox()
@@ -1106,7 +1164,7 @@ class MangoHudTabWidget(QWidget):
     def _on_launch_rule(self, rule: MangoHudWindowRule) -> None:
         cmd = rule.exec_cmd or rule.process_name
         ok, msg = launch_command_with_mangohud(cmd, self._config, rule=rule)
-        self._save_status_lbl.setText(msg)
+        self._set_save_status(msg, tone="ok" if ok else "err")
         if not ok:
             QMessageBox.warning(self, "Lanzar con MangoHud", msg)
 
@@ -1179,7 +1237,7 @@ class MangoHudTabWidget(QWidget):
             return
         self._config.flatpak_enabled = bool(checked)
         ok, msg = sync_flatpak_mangohud(bool(checked))
-        self._save_status_lbl.setText(msg)
+        self._set_save_status(msg, tone="ok" if ok else "warn")
         if not ok and checked:
             self._flatpak_chk.blockSignals(True)
             self._flatpak_chk.setChecked(False)
@@ -1240,21 +1298,19 @@ class MangoHudTabWidget(QWidget):
     def _on_launch_demo(self) -> None:
         self.save_and_apply()
         ok, msg = launch_demo_window_with_mangohud(self._config)
-        self._save_status_lbl.setText(msg)
+        self._set_save_status(msg, tone="ok" if ok else "warn")
         if not ok:
             QMessageBox.warning(self, "Ventana Demo", msg)
 
     def _on_toggle_live(self) -> None:
         ok, msg = toggle_live_mangohud(None)
-        self._save_status_lbl.setText(msg)
-        if not ok:
-            self._save_status_lbl.setText(msg)
+        self._set_save_status(msg, tone="ok" if ok else "warn")
 
     def _on_copy_steam_cmd(self) -> None:
         cb = QApplication.clipboard()
         if cb is not None:
             cb.setText("mangohud %command%")
-        self._save_status_lbl.setText("Copiado al portapapeles: mangohud %command%")
+        self._set_save_status("Copiado al portapapeles: mangohud %command%", tone="ok")
 
     def save_and_apply(self) -> None:
         """Persist JSON config, write MangoHud.conf + per-window .conf files, and reload live."""
@@ -1275,13 +1331,13 @@ class MangoHudTabWidget(QWidget):
 
         if needs_restart:
             joined = ", ".join(needs_restart)
-            self._save_status_lbl.setStyleSheet("color: #FBBF24; font-size: 12px;")
-            self._save_status_lbl.setText(
+            self._set_save_status(
                 f"Aviso: guardado, pero {joined} ya estaba abierto sin MangoHud. "
-                "Ciérralo (y reinicia Heroic/Steam si estaba abierto) y ábrelo de nuevo para ver el HUD."
+                "Ciérralo (y reinicia Heroic/Steam si estaba abierto) y ábrelo de nuevo para ver el HUD.",
+                tone="warn",
             )
         else:
-            self._save_status_lbl.setStyleSheet("color: #34D399; font-size: 12px;")
-            self._save_status_lbl.setText(
-                f"MangoHud guardado ({len(written)} archivos, {n_rules} ventanas activas)."
+            self._set_save_status(
+                f"MangoHud guardado ({len(written)} archivos, {n_rules} ventanas activas).",
+                tone="ok",
             )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import weakref
 from pathlib import Path
 
 from PySide6.QtCore import QUrl, Qt, Signal
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import theme
 from ..config import (
     AXIS_MAX,
     AntiDriftConfig,
@@ -202,6 +204,19 @@ class ControllerColorsDialog(QDialog):
         self._palette = merge_3d_palette(palette)
         self._swatch_btns: dict[str, QPushButton] = {}
         self._build_ui()
+        self._register_theme_listener()
+
+    def _register_theme_listener(self) -> None:
+        self_ref = weakref.ref(self)
+
+        def _on_theme(_pal: dict[str, str]) -> None:
+            dlg = self_ref()
+            if dlg is not None:
+                for z in dlg._swatch_btns:
+                    dlg._refresh_swatch(z)
+
+        self._theme_cb = _on_theme
+        theme.on_change(_on_theme)
 
     @property
     def palette(self) -> dict[str, str]:
@@ -261,11 +276,12 @@ class ControllerColorsDialog(QDialog):
     def _refresh_swatch(self, zone: str) -> None:
         hex_c = self._palette.get(zone, "#FFFFFF")
         c = QColor(hex_c)
-        fg = "#0F172A" if c.lightnessF() > 0.56 else "#F8FAFC"
+        pal = theme.current()
+        fg = pal["inset_bg"] if c.lightnessF() > 0.56 else pal["text"]
         btn = self._swatch_btns[zone]
         btn.setText(hex_c.upper())
         btn.setStyleSheet(
-            f"background-color: {hex_c}; color: {fg}; border: 1px solid #475569; "
+            f"background-color: {hex_c}; color: {fg}; border: 1px solid {pal['border_hover']}; "
             "border-radius: 6px; padding: 5px 8px; font-weight: 700; font-size: 11px;"
         )
 
@@ -312,6 +328,42 @@ class Controller3DWidget(QWidget):
 
         self.setMinimumSize(320, 250)
         self._build_ui()
+        self._apply_theme(theme.current())
+        self._register_theme_listener()
+
+    def _register_theme_listener(self) -> None:
+        self_ref = weakref.ref(self)
+
+        def _on_theme(pal: dict[str, str]) -> None:
+            widget = self_ref()
+            if widget is not None:
+                widget._apply_theme(pal)
+
+        self._theme_cb = _on_theme
+        theme.on_change(_on_theme)
+
+    def _apply_theme(self, pal: dict[str, str] | None = None) -> None:
+        t = pal or theme.current()
+        if hasattr(self, "_quick"):
+            self._quick.setClearColor(QColor(t["inset_bg"]))
+        root = self._quick.rootObject() if hasattr(self, "_quick") else None
+        if root is None:
+            return
+        for prop, role in (
+            ("bgHex", "inset_bg"),
+            ("accentHex", "accent"),
+            ("accentBrightHex", "accent_bright"),
+            ("okHex", "ok"),
+            ("warnHex", "warn"),
+            ("errHex", "err"),
+            ("textHex", "text"),
+            ("mutedHex", "muted"),
+            ("panelHex", "panel_bg"),
+            ("borderHex", "border"),
+        ):
+            val = t.get(role)
+            if val and QColor(val).isValid():
+                root.setProperty(prop, QColor(val).name(QColor.NameFormat.HexRgb))
 
     def set_gunsmith_mode(self, enabled: bool) -> None:
         """Enable full-stage Gunsmith leader-line projection & hide compact bottom chrome."""
@@ -441,6 +493,7 @@ class Controller3DWidget(QWidget):
                 if not self._slot_sig_connected and hasattr(root, "slotTargetsUpdated"):
                     root.slotTargetsUpdated.connect(self._on_qml_slot_targets)
                     self._slot_sig_connected = True
+            self._apply_theme(theme.current())
             self._sync_family_to_qml()
             self._push_state_to_qml()
             if self._pending_intro and root is not None:
@@ -463,6 +516,8 @@ class Controller3DWidget(QWidget):
             root.setHudSafeBounds(min_rx, max_rx, top_ry, bot_ry, pin_w)
 
     def set_background_color(self, hex_color: str, accent_color: str | None = None) -> None:
+        if QColor(hex_color).isValid() and hasattr(self, "_quick"):
+            self._quick.setClearColor(QColor(hex_color))
         root = self._quick.rootObject() if hasattr(self, "_quick") else None
         if root is not None and QColor(hex_color).isValid():
             root.setProperty("bgHex", QColor(hex_color).name(QColor.NameFormat.HexRgb))
