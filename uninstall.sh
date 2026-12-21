@@ -13,5 +13,9 @@ rm -f "$HOME/.local/share/applications/xbox-antidrift-gui.desktop"
 rm -f "$HOME/.config/autostart/xbox-antidrift-gui.desktop"
 rm -f "$HOME/.local/share/icons/hicolor/scalable/apps/antidrift-studio.svg"
 rm -f "$HOME/.local/share/icons/hicolor/"*/apps/antidrift-studio.png
+rm -f "$HOME/.config/environment.d/xbox-antidrift.conf" "$HOME/.config/environment.d/xbox-antidrift-mangohud.conf"
+systemctl --user daemon-reload >/dev/null 2>&1 || true
+systemctl --user unset-environment SDL_GAMECONTROLLER_IGNORE_DEVICES PROTON_DISABLE_HIDRAW MANGOHUD >/dev/null 2>&1 || true
+update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
 
-echo "Desinstalado correctamente. Tus configuraciones en ~/.config/xbox-antidrift*.conf se conservaron."
+echo "Desinstalado correctamente. Se restauraron los filtros de mando/entorno y se conservaron tus configuraciones en ~/.config/xbox-antidrift*.conf."

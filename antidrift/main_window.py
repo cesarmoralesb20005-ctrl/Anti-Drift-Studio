@@ -2512,7 +2512,8 @@ class MainWindow(QMainWindow):
                 self._profile_store.profiles[i] = updated
                 break
         save_profile_store(self._profile_store)
-        self.statusBar().showMessage(f"Perfil '{cur.name}' actualizado.", 3000)
+        self._on_save_and_apply()
+        self.statusBar().showMessage(f"Perfil '{cur.name}' guardado y aplicado.", 3500)
 
     def _on_create_profile(self) -> None:
         name, ok = QInputDialog.getText(

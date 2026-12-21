@@ -449,6 +449,15 @@ def _sync_native_assets_if_installed(
         mode = clip_script_dst.stat().st_mode
         clip_script_dst.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
+    clips_unit = Path.home() / ".config" / "systemd" / "user" / "antidrift-clips.service"
+    if clips_unit.exists():
+        try:
+            from .service_ctrl import ensure_clips_systemd_unit
+
+            ensure_clips_systemd_unit(project_root=project_root, daemon_reload=True, enable=False)
+        except Exception:
+            pass
+
 
 def apply_update(
     project_root: Path = PROJECT_ROOT,

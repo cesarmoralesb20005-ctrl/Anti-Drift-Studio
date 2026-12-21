@@ -108,6 +108,11 @@ def run_service_action(
     action: str, service_name: str = SERVICE_NAME
 ) -> tuple[bool, str]:
     """Execute a lifecycle action against xbox-antidrift.service."""
+    if service_name == SERVICE_NAME and action in {"start", "restart", "enable"}:
+        daemon_bin = Path.home() / ".local" / "bin" / "xbox-antidrift"
+        if daemon_bin.exists() and get_service_status(SERVICE_NAME).state == "not-found":
+            ensure_antidrift_systemd_unit(daemon_bin=daemon_bin, daemon_reload=True, enable=True)
+
     if action in {"start", "stop", "restart", "enable", "disable"}:
         cmd = ["systemctl", "--user", action, service_name]
     elif action == "reload_hup":
@@ -348,6 +353,65 @@ def import_gui_session_env_to_systemd() -> None:
         _run_cmd(["systemctl", "--user", "import-environment", *keys], timeout=3.0)
 
 
+def _ensure_systemd_unit(
+    unit_name: str,
+    content: str,
+    unit_dir: Path | None = None,
+    daemon_reload: bool = True,
+    enable: bool = True,
+) -> Path:
+    target_dir = unit_dir or get_systemd_user_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    unit_path = target_dir / unit_name
+    changed = (not unit_path.exists()) or (
+        unit_path.read_text(encoding="utf-8", errors="replace") != content
+    )
+    if changed:
+        unit_path.write_text(content, encoding="utf-8")
+        if daemon_reload:
+            _run_cmd(["systemctl", "--user", "daemon-reload"], timeout=5.0)
+    if enable:
+        st = get_service_status(unit_name)
+        if not st.enabled:
+            _run_cmd(["systemctl", "--user", "enable", unit_name], timeout=5.0)
+    return unit_path
+
+
+def build_antidrift_service_unit(daemon_bin: Path | None = None) -> str:
+    """Return systemd --user unit text for xbox-antidrift.service."""
+    bin_path = daemon_bin or (Path.home() / ".local" / "bin" / "xbox-antidrift")
+    return (
+        "[Unit]\n"
+        "Description=Xbox One / Series X|S Universal Anti-Drift Virtual Controller\n"
+        "After=default.target\n"
+        "\n"
+        "[Service]\n"
+        "Type=simple\n"
+        f"ExecStart={shlex.quote(str(bin_path))}\n"
+        "Restart=always\n"
+        "RestartSec=2\n"
+        "\n"
+        "[Install]\n"
+        "WantedBy=default.target\n"
+    )
+
+
+def ensure_antidrift_systemd_unit(
+    daemon_bin: Path | None = None,
+    unit_dir: Path | None = None,
+    daemon_reload: bool = True,
+    enable: bool = True,
+) -> Path:
+    """Write xbox-antidrift.service unit file and optionally reload/enable systemd --user."""
+    return _ensure_systemd_unit(
+        SERVICE_NAME,
+        build_antidrift_service_unit(daemon_bin=daemon_bin),
+        unit_dir=unit_dir,
+        daemon_reload=daemon_reload,
+        enable=enable,
+    )
+
+
 def build_clips_service_unit(
     project_root: Path | None = None,
     python_bin: Path | None = None,
@@ -383,22 +447,13 @@ def ensure_clips_systemd_unit(
     enable: bool = True,
 ) -> Path:
     """Write antidrift-clips.service unit file and optionally reload/enable systemd --user."""
-    target_dir = unit_dir or get_systemd_user_dir()
-    target_dir.mkdir(parents=True, exist_ok=True)
-    unit_path = target_dir / CLIPS_SERVICE_NAME
-    content = build_clips_service_unit(project_root=project_root, python_bin=python_bin)
-    changed = (not unit_path.exists()) or (
-        unit_path.read_text(encoding="utf-8", errors="replace") != content
+    return _ensure_systemd_unit(
+        CLIPS_SERVICE_NAME,
+        build_clips_service_unit(project_root=project_root, python_bin=python_bin),
+        unit_dir=unit_dir,
+        daemon_reload=daemon_reload,
+        enable=enable,
     )
-    if changed:
-        unit_path.write_text(content, encoding="utf-8")
-        if daemon_reload:
-            _run_cmd(["systemctl", "--user", "daemon-reload"], timeout=5.0)
-    if enable:
-        st = get_service_status(CLIPS_SERVICE_NAME)
-        if not st.enabled:
-            _run_cmd(["systemctl", "--user", "enable", CLIPS_SERVICE_NAME], timeout=5.0)
-    return unit_path
 
 
 def ensure_and_start_clips_service() -> tuple[bool, str]:

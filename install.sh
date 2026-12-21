@@ -39,9 +39,16 @@ install_system_packages() {
             libxcb-cursor0 libegl1 libgl1 curl unzip
     elif command -v pacman >/dev/null 2>&1; then
         echo "Distro Arch/CachyOS/Manjaro detectada: instalando paquetes base..."
-        run_as_root pacman -S --needed --noconfirm \
-            gcc python flatpak libpulse pipewire speexdsp \
+        local pacman_pkgs=(
+            gcc python libpulse pipewire speexdsp
             libxcb xcb-util-cursor libglvnd curl unzip
+        )
+        if pacman -Si gpu-screen-recorder >/dev/null 2>&1; then
+            pacman_pkgs+=(gpu-screen-recorder)
+        else
+            pacman_pkgs+=(flatpak)
+        fi
+        run_as_root pacman -S --needed --noconfirm "${pacman_pkgs[@]}"
     elif command -v dnf >/dev/null 2>&1; then
         echo "Distro Fedora/RHEL detectada: instalando paquetes base..."
         run_as_root dnf install -y \
@@ -70,7 +77,7 @@ install_system_packages() {
 
 echo "[0/5] Comprobando dependencias del sistema..."
 NEED_SYS=0
-for cmd in gcc python3 flatpak pactl; do
+for cmd in gcc python3 pactl; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         NEED_SYS=1
     fi
@@ -117,14 +124,27 @@ if command -v systemctl >/dev/null 2>&1; then
     systemctl --user restart xbox-antidrift.service || true
 fi
 
+_venv_healthy() {
+    local vpy="$PROJECT_DIR/.venv/bin/python"
+    [ -x "$vpy" ] || return 1
+    local sys_mm
+    sys_mm="$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")' 2>/dev/null || echo "")"
+    [ -n "$sys_mm" ] || return 1
+    "$vpy" -c "import sys, pip; sys.exit(0 if f'{sys.version_info[0]}.{sys.version_info[1]}' == sys.argv[1] else 1)" "$sys_mm" >/dev/null 2>&1
+}
+
 echo "[3/5] Preparando entorno Python (PySide6, Vosk, Jeepney)..."
 if python3 -c "import PySide6.QtWidgets, PySide6.QtQuickWidgets, PySide6.QtQuick3D, vosk, jeepney" >/dev/null 2>&1; then
     echo "Dependencias Python ya disponibles en el sistema."
 else
-    if [ ! -d "$PROJECT_DIR/.venv" ]; then
+    if ! _venv_healthy; then
+        if [ -d "$PROJECT_DIR/.venv" ]; then
+            echo "Entorno .venv desactualizado (ej. actualización de Python del sistema); recreando..."
+            rm -rf "$PROJECT_DIR/.venv"
+        fi
         python3 -m venv "$PROJECT_DIR/.venv"
     fi
-    "$PROJECT_DIR/.venv/bin/pip" install --upgrade pip
+    "$PROJECT_DIR/.venv/bin/pip" install --upgrade pip || true
     "$PROJECT_DIR/.venv/bin/pip" install -r "$PROJECT_DIR/requirements.txt"
 fi
 
@@ -197,10 +217,13 @@ Terminal=false
 Categories=Utility;Game;Settings;
 EOF
 
-if [ ! -e /dev/uinput ] || [ ! -w /dev/uinput ]; then
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
+fi
+
+if [ ! -e /dev/uinput ] || [ ! -w /dev/uinput ] || ! id -nG 2>/dev/null | tr ' ' '\n' | grep -qx "input"; then
     echo ""
-    echo "AVISO: /dev/uinput no existe o tu usuario no tiene permiso de escritura."
-    echo "Ejecuta una vez este comando con sudo (habilita módulo uinput y regla udev):"
+    echo "AVISO: Verifica permisos de /dev/uinput o pertenencia al grupo 'input' para leer mandos:"
     echo "  sudo modprobe uinput && echo 'uinput' | sudo tee /etc/modules-load.d/antidrift-uinput.conf && echo 'KERNEL==\"uinput\", MODE=\"0660\", GROUP=\"input\", TAG+=\"uaccess\"' | sudo tee /etc/udev/rules.d/99-antidrift-uinput.rules && sudo usermod -aG input \"\$USER\" && sudo udevadm control --reload-rules && sudo udevadm trigger"
 fi
 

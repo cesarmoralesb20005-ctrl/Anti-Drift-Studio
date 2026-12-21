@@ -230,6 +230,48 @@ def _pkg_installed_pacman(pkg: str) -> bool:
     return res.returncode == 0
 
 
+def _pkg_available_pacman(pkg: str) -> bool:
+    try:
+        res = subprocess.run(
+            ["pacman", "-Si", pkg],
+            capture_output=True,
+            text=True,
+            timeout=4.0,
+            check=False,
+        )
+        return res.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _has_native_gsr_pacman(distro: DistroInfo) -> bool:
+    return (
+        distro.pkg_manager == "pacman"
+        and shutil.which("pacman") is not None
+        and _pkg_available_pacman("gpu-screen-recorder")
+    )
+
+
+def _is_venv_healthy(venv_dir: Path | None = None) -> bool:
+    """Return True if .venv Python matches host major.minor and has pip working."""
+    target_dir = venv_dir or (PROJECT_DIR / ".venv")
+    venv_py = target_dir / "bin" / "python"
+    if not venv_py.exists():
+        return False
+    expected = f"{sys.version_info[0]}.{sys.version_info[1]}"
+    try:
+        proc = subprocess.run(
+            [str(venv_py), "-c", "import sys, pip; print(f'{sys.version_info[0]}.{sys.version_info[1]}')"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+        return proc.returncode == 0 and proc.stdout.strip() == expected
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def _has_speexdsp() -> bool:
     return any(
         Path(p).exists()
@@ -303,10 +345,20 @@ def check_optional_dependencies(
             description="Motor de grabación en segundo plano para capturar clips instantáneos.",
             installed=_has_gsr(),
             distro=d,
-            packages=[GSR_FLATPAK_ID],
-            install_cmd=["flatpak", "install", "--user", "-y", "flathub", GSR_FLATPAK_ID]
-            if shutil.which("flatpak")
-            else [],
+            packages=(
+                ["gpu-screen-recorder"]
+                if _has_native_gsr_pacman(d)
+                else [GSR_FLATPAK_ID]
+            ),
+            install_cmd=(
+                build_distro_install_command(["gpu-screen-recorder"], d)
+                if _has_native_gsr_pacman(d)
+                else (
+                    ["flatpak", "install", "--user", "-y", "flathub", GSR_FLATPAK_ID]
+                    if shutil.which("flatpak")
+                    else []
+                )
+            ),
         ),
         OptionalDepStatus(
             id="vosk",
@@ -347,6 +399,15 @@ def _install_gsr_flatpak(log: Callable[[str], None]) -> bool:
         log(f"Aviso Flatpak: {proc.stderr.strip()}")
         return False
     return True
+
+
+def _install_gsr(distro: DistroInfo, log: Callable[[str], None]) -> bool:
+    if _has_native_gsr_pacman(distro):
+        log("Instalando GPU Screen Recorder nativo desde pacman...")
+        cmd = build_distro_install_command(["gpu-screen-recorder"], distro)
+        if _run_elevated(cmd, log) and _has_gsr():
+            return True
+    return _install_gsr_flatpak(log)
 
 
 def _install_vosk_model(log: Callable[[str], None]) -> bool:
@@ -392,8 +453,8 @@ def install_optional_dependency(
     if dep_id == "gsr":
         if _has_gsr():
             return True, "GPU Screen Recorder ya está instalado."
-        ok = _install_gsr_flatpak(log)
-        return (ok, "GPU Screen Recorder instalado." if ok else "No se pudo instalar GSR (requiere Flatpak).")
+        ok = _install_gsr(distro, log)
+        return (ok, "GPU Screen Recorder instalado." if ok else "No se pudo instalar GSR (requiere pacman o Flatpak).")
 
     if dep_id == "vosk":
         if _has_vosk_model():
@@ -444,7 +505,7 @@ def check_dependencies() -> DependencyReport:
         needed_caps.append("gcc")
 
     has_venv_mod = importlib.util.find_spec("venv") is not None
-    if not has_venv_mod and not (PROJECT_DIR / ".venv" / "bin" / "pip").exists():
+    if not has_venv_mod and not _is_venv_healthy():
         missing_cmds.append("python3-venv")
         needed_caps.append("python_venv")
 
@@ -455,7 +516,7 @@ def check_dependencies() -> DependencyReport:
         needed_caps.append("audio_tools")
 
     has_gsr = _has_gsr()
-    if not has_gsr and not shutil.which("flatpak"):
+    if not has_gsr and not _has_native_gsr_pacman(distro) and not shutil.which("flatpak"):
         missing_cmds.append("flatpak")
         needed_caps.append("flatpak")
 
@@ -541,9 +602,12 @@ def install_missing_dependencies(
             return False, "No se pudieron instalar los paquetes del sistema."
 
     if rep.missing_python_pkgs:
-        venv_pip = PROJECT_DIR / ".venv" / "bin" / "pip"
+        venv_dir = PROJECT_DIR / ".venv"
+        if venv_dir.exists() and not _is_venv_healthy(venv_dir):
+            log("Entorno virtual Python desactualizado (posible actualización del sistema); recreando .venv...")
+            shutil.rmtree(venv_dir, ignore_errors=True)
+        venv_pip = venv_dir / "bin" / "pip"
         if not venv_pip.exists():
-            venv_dir = PROJECT_DIR / ".venv"
             log("Creando entorno virtual Python...")
             subprocess.run([sys.executable, "-m", "venv", str(venv_dir)], check=False)
         pip_exe = str(venv_pip) if venv_pip.exists() else sys.executable
@@ -577,7 +641,7 @@ def install_missing_dependencies(
             return False, f"Error compilando servicio C: {proc.stderr.strip()}"
 
     if rep.missing_gsr and not _has_gsr():
-        _install_gsr_flatpak(log)
+        _install_gsr(rep.distro, log)
 
     if rep.missing_vosk_model and not _has_vosk_model():
         _install_vosk_model(log)

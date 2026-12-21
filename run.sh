@@ -18,7 +18,7 @@ if [ -z "$PY_BIN" ] || [ ! -x "$HOME/.local/bin/xbox-antidrift" ]; then
             exit 1
         fi
     fi
-    if [ -x "$DIR/.venv/bin/python" ]; then
+    if [ -x "$DIR/.venv/bin/python" ] && "$DIR/.venv/bin/python" -c "import PySide6.QtWidgets, PySide6.QtQuickWidgets, PySide6.QtQuick3D, vosk, jeepney" >/dev/null 2>&1; then
         PY_BIN="$DIR/.venv/bin/python"
     else
         PY_BIN="python3"

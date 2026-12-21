@@ -3068,6 +3068,100 @@ class GameSirExtraButtonsTests(unittest.TestCase):
                 else:
                     os.environ["XDG_CONFIG_HOME"] = old_xdg
 
+    def test_cachyos_gsr_and_stale_venv_recovery(self) -> None:
+        from unittest import mock
+        from antidrift import deps
+
+        cachy = deps.DistroInfo("cachyos", "CachyOS", "pacman")
+        with (
+            mock.patch("antidrift.deps._has_gsr", return_value=False),
+            mock.patch("antidrift.deps._pkg_available_pacman", return_value=True),
+            mock.patch("antidrift.deps.shutil.which", side_effect=lambda cmd: "/usr/bin/pacman" if cmd == "pacman" else "/bin/ok" if cmd != "flatpak" else None),
+            mock.patch("antidrift.deps.detect_distro", return_value=cachy),
+            mock.patch("antidrift.deps._check_system_pkgs", return_value=[]),
+            mock.patch("antidrift.deps._has_speexdsp", return_value=True),
+            mock.patch("antidrift.deps._has_vosk_model", return_value=True),
+        ):
+            opts = {o.id: o for o in deps.check_optional_dependencies(cachy)}
+            self.assertEqual(opts["gsr"].packages, ["gpu-screen-recorder"])
+            self.assertEqual(
+                opts["gsr"].install_cmd,
+                ["pacman", "-S", "--needed", "--noconfirm", "gpu-screen-recorder"],
+            )
+            rep = deps.check_dependencies()
+            self.assertNotIn("flatpak", rep.missing_system_cmds)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "proj"
+            stale_venv = proj / ".venv"
+            (stale_venv / "bin").mkdir(parents=True)
+            stale_marker = stale_venv / "stale_marker"
+            stale_marker.write_text("old", encoding="utf-8")
+
+            fake_rep = deps.DependencyReport(
+                distro=cachy,
+                missing_python_pkgs=["PySide6"],
+            )
+            ok_rep = deps.DependencyReport(distro=cachy)
+            run_calls: list[list[str]] = []
+
+            def fake_run(cmd, **_kw):
+                run_calls.append(list(cmd))
+                if "-m" in cmd and "venv" in cmd:
+                    (stale_venv / "bin").mkdir(parents=True, exist_ok=True)
+                    (stale_venv / "bin" / "pip").write_text("#!/bin/sh\n", encoding="utf-8")
+                return mock.Mock(returncode=0, stdout="", stderr="")
+
+            with (
+                mock.patch("antidrift.deps.PROJECT_DIR", proj),
+                mock.patch("antidrift.deps.check_dependencies", side_effect=[fake_rep, ok_rep]),
+                mock.patch("antidrift.deps._is_venv_healthy", return_value=False),
+                mock.patch("antidrift.deps.subprocess.run", side_effect=fake_run),
+            ):
+                ok, _msg = deps.install_missing_dependencies()
+            self.assertTrue(ok)
+            self.assertFalse(stale_marker.exists())
+            self.assertTrue(any("-m" in c and "venv" in c for c in run_calls))
+
+    def test_ensure_antidrift_unit_and_profile_update_applies_config(self) -> None:
+        from unittest import mock
+        from PySide6.QtWidgets import QApplication
+        from antidrift.config import load_config
+        from antidrift.main_window import MainWindow
+        from antidrift.service_ctrl import ensure_antidrift_systemd_unit
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            unit_dir = tmp_path / "systemd"
+            daemon_bin = tmp_path / "xbox-antidrift"
+            daemon_bin.write_text("", encoding="utf-8")
+            unit_path = ensure_antidrift_systemd_unit(
+                daemon_bin=daemon_bin,
+                unit_dir=unit_dir,
+                daemon_reload=False,
+                enable=False,
+            )
+            txt = unit_path.read_text(encoding="utf-8")
+            self.assertIn(f"ExecStart={daemon_bin}", txt)
+
+            old_xdg = os.environ.get("XDG_CONFIG_HOME")
+            os.environ["XDG_CONFIG_HOME"] = str(tmp_path / "cfg")
+            try:
+                app = QApplication.instance() or QApplication([])
+                win = MainWindow(start_reader=False, enable_tray=False)
+                win._config.dz_l = 0.27
+                with mock.patch("antidrift.main_window.run_service_action", return_value=(True, "ok")):
+                    win._on_update_current_profile()
+                saved = load_config()
+                self.assertAlmostEqual(saved.dz_l, 0.27, places=2)
+                win.close()
+                app.processEvents()
+            finally:
+                if old_xdg is None:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = old_xdg
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
