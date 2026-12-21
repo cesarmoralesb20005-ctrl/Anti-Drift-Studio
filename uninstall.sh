@@ -2,7 +2,7 @@
 set -euo pipefail
 
 echo "Deteniendo y eliminando servicios de Anti-Drift Studio..."
-for unit in xbox-antidrift.service antidrift-eq.service antidrift-mic.service antidrift-clips.service; do
+for unit in xbox-antidrift.service antidrift-eq.service antidrift-mic.service antidrift-clips.service b7rl-overlay.service; do
     systemctl --user disable --now "$unit" >/dev/null 2>&1 || true
     rm -f "$HOME/.config/systemd/user/$unit"
 done

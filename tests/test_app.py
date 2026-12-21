@@ -3214,5 +3214,120 @@ class GameSirExtraButtonsTests(unittest.TestCase):
             self.assertEqual(os.environ.get("XDG_CURRENT_DESKTOP"), "KDE")
 
 
+class B7rlOverlayTests(unittest.TestCase):
+    def test_b7rl_config_presets_stats_ini_kwin_and_tab_ui(self) -> None:
+        from unittest import mock
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QImage
+        from PySide6.QtWidgets import QApplication
+        from antidrift.b7rl.b7rl_backend import (
+            build_b7rl_service_unit,
+            check_stats_ini_status,
+            configure_kde_kwin_for_overlay,
+            configure_rocket_league_stats_ini,
+            resolve_customizer_url,
+        )
+        from antidrift.b7rl.b7rl_config import (
+            HUD_LAYER_META,
+            HUD_PRESETS,
+            B7rlOverlayPrefs,
+            apply_hud_preset,
+            load_hud_config,
+            save_hud_config,
+        )
+        from antidrift.main_window import MainWindow
+
+        cfg = apply_hud_preset("emerald-street", streamer_mode=True)
+        self.assertEqual(cfg.color_mode, "custom")
+        self.assertEqual(cfg.blue_override, "#059669")
+        self.assertEqual(cfg.boost_style, "bar")
+        self.assertTrue(cfg.streamer_mode)
+        self.assertAlmostEqual(cfg.layers["boostGauge"].scale, 1.15, places=2)
+        self.assertEqual(len(HUD_LAYER_META), 11)
+        self.assertGreaterEqual(len(HUD_PRESETS), 4)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_file = root / "hud-config.json"
+            save_hud_config(cfg, path=cfg_file)
+            reloaded = load_hud_config(path=cfg_file)
+            self.assertEqual(reloaded.to_b7rl_dict(), cfg.to_b7rl_dict())
+
+            rl_cfg_dir = (
+                root
+                / ".local/share/Steam/steamapps/compatdata/252950/pfx/drive_c/users/steamuser/Documents/My Games/Rocket League/TAGame/Config"
+            )
+            rl_cfg_dir.mkdir(parents=True)
+            (rl_cfg_dir / "TAStatsAPI.ini").write_text("[Other]\nFoo=1\n", encoding="utf-8")
+
+            ok_ini, _msg, paths = configure_rocket_league_stats_ini(home=root)
+            self.assertTrue(ok_ini)
+            self.assertEqual(len(paths), 1)
+            ini_text = (rl_cfg_dir / "TAStatsAPI.ini").read_text(encoding="utf-8")
+            self.assertIn("[Other]\nFoo=1", ini_text)
+            self.assertIn("Port=49123", ini_text)
+            ok_chk, found_paths = check_stats_ini_status(home=root)
+            self.assertTrue(ok_chk)
+            self.assertEqual(len(found_paths), 1)
+
+            kcfg = root / "kde_cfg"
+            kcfg.mkdir()
+            (kcfg / "kwinrc").write_text("[Effect-glass]\nWindowClasses=konsole\n", encoding="utf-8")
+            ok_kw, _ = configure_kde_kwin_for_overlay(config_dir=kcfg)
+            self.assertTrue(ok_kw)
+            self.assertIn("b7rl-overlay", (kcfg / "kwinrc").read_text(encoding="utf-8"))
+            self.assertIn("b7rl-0001-overlay-rule", (kcfg / "kwinrulesrc").read_text(encoding="utf-8"))
+
+            unit_txt = build_b7rl_service_unit(
+                binary_path=Path("/opt/bin/b7rl-overlay"),
+                prefs=B7rlOverlayPrefs(scoreboard_btn="308", ui_port=49126),
+            )
+            self.assertIn("B7RL_SCOREBOARD_BTN=308", unit_txt)
+            self.assertIn("B7RL_UI_PORT=49126", unit_txt)
+            self.assertIn("ExecStart=/opt/bin/b7rl-overlay", unit_txt)
+
+            with mock.patch(
+                "antidrift.b7rl.b7rl_backend.is_b7rl_http_reachable",
+                side_effect=lambda port, timeout=0.35: port == 49125,
+            ):
+                self.assertEqual(
+                    resolve_customizer_url(49125),
+                    "http://127.0.0.1:49125/personalizar",
+                )
+
+            old_xdg = os.environ.get("XDG_CONFIG_HOME")
+            os.environ["XDG_CONFIG_HOME"] = str(root / "xdg")
+            try:
+                app = QApplication.instance() or QApplication([])
+                win = MainWindow(start_reader=False, enable_tray=False)
+                b7 = win._b7rl_tab
+                with mock.patch(
+                    "antidrift.b7rl.b7rl_tab.resolve_customizer_url",
+                    return_value=None,
+                ):
+                    b7.refresh_status()
+                    self.assertEqual(b7._stack.currentWidget(), b7._standby_page)
+
+                with mock.patch(
+                    "antidrift.b7rl.b7rl_tab.resolve_customizer_url",
+                    return_value="http://127.0.0.1:49125/personalizar",
+                ):
+                    b7.refresh_status()
+                    self.assertIn("Conectado", b7._conn_pill.text())
+
+                win.resize(1200, 780)
+                win._main_tabs.setCurrentIndex(win._b7rl_tab_idx)
+                app.processEvents()
+                img = QImage(QSize(1200, 780), QImage.Format_ARGB32)
+                win.render(img)
+                win.close()
+                app.processEvents()
+            finally:
+                if old_xdg is None:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = old_xdg
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

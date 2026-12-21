@@ -93,6 +93,7 @@ from .clips.sound_fx import (
     play_controller_disconnected_chime,
     set_sound_profile,
 )
+from .b7rl.b7rl_tab import B7rlTabWidget
 from .mangohud.mh_tab import MangoHudTabWidget
 from .evdev_reader import (
     ControllerReaderThread,
@@ -1010,6 +1011,8 @@ class MainWindow(QMainWindow):
             self._eq_tab.shutdown()
         if hasattr(self, "_clips_tab"):
             self._clips_tab.shutdown()
+        if hasattr(self, "_b7rl_tab"):
+            self._b7rl_tab.shutdown()
         if hasattr(self, "_macros_tab"):
             self._macros_tab.stop_preview()
         if self._reader is not None:
@@ -1316,6 +1319,9 @@ class MainWindow(QMainWindow):
         self._mangohud_tab.dependencies_changed.connect(self._refresh_optional_deps_ui)
         tabs.addTab(self._mangohud_tab, "MangoHud (HUD)")
         mh_idx = tabs.indexOf(self._mangohud_tab)
+        self._b7rl_tab = B7rlTabWidget()
+        tabs.addTab(self._b7rl_tab, "Rocket League HUD")
+        b7rl_idx = tabs.indexOf(self._b7rl_tab)
         tabs.addTab(self._build_settings_tab(), "Ajustes")
 
         def _on_tab_changed(idx: int) -> None:
@@ -1329,11 +1335,14 @@ class MainWindow(QMainWindow):
             elif idx == mh_idx:
                 self._mangohud_tab.refresh_installation_status()
                 self._mangohud_tab.refresh_open_windows()
+            elif idx == b7rl_idx:
+                self._b7rl_tab.refresh_status()
 
         tabs.currentChanged.connect(_on_tab_changed)
         self._clips_tab_idx = clips_idx
         self._eq_tab_idx = eq_idx
         self._mh_tab_idx = mh_idx
+        self._b7rl_tab_idx = b7rl_idx
 
     def _apply_controller_panel_visibility(self, show: bool, *, animate: bool = True) -> None:
         """Show the live controller drawer ONLY on Arreglar Drift in 2D mode."""
