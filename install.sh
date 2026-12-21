@@ -155,11 +155,12 @@ fi
 cat > "$SYSTEMD_USER_DIR/antidrift-clips.service" <<EOF
 [Unit]
 Description=Anti-Drift Studio Clips, Hotkeys & Voice Daemon
-After=graphical-session.target pipewire.service pipewire-pulse.service
+After=graphical-session.target plasma-workspace.target pipewire.service pipewire-pulse.service wireplumber.service
 PartOf=graphical-session.target
 
 [Service]
 Type=simple
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
 WorkingDirectory=$PROJECT_DIR
 ExecStart=$CLIPS_PY -m antidrift.clips.daemon
 Restart=on-failure
@@ -178,7 +179,10 @@ fi
 
 echo "[4/5] Verificando motor de Clips (GPU Screen Recorder) y modelo de voz..."
 if ! command -v gpu-screen-recorder >/dev/null 2>&1; then
-    if command -v flatpak >/dev/null 2>&1; then
+    if command -v pacman >/dev/null 2>&1 && pacman -Si gpu-screen-recorder >/dev/null 2>&1; then
+        echo "Instalando GPU Screen Recorder nativo desde pacman..."
+        run_as_root pacman -S --needed --noconfirm gpu-screen-recorder || echo "Aviso: podrás instalar gpu-screen-recorder luego desde la pestaña Clips."
+    elif command -v flatpak >/dev/null 2>&1; then
         if ! flatpak info com.dec05eba.gpu_screen_recorder >/dev/null 2>&1; then
             echo "Instalando GPU Screen Recorder (Flatpak usuario)..."
             flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true

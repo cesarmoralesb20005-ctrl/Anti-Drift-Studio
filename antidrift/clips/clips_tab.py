@@ -48,6 +48,7 @@ from .clips_config import (
     normalize_controller_shortcut,
     save_clips_config,
 )
+from ..deps import check_optional_dependencies, install_optional_dependency
 from ..service_ctrl import (
     CLIPS_SERVICE_NAME,
     ensure_and_start_clips_service,
@@ -62,7 +63,6 @@ from .hotkey_listener import GlobalHotkeyThread
 from .recorder import (
     ClipRecorderController,
     detect_gsr_backend,
-    install_gsr_flatpak_user,
     is_wayland_session,
     list_monitors_and_audio,
 )
@@ -413,7 +413,7 @@ class ClipsTabWidget(QWidget):
         self._apply_feedback_style(theme.current())
         r3.addWidget(self._rec_status_lbl, 1)
 
-        self._btn_install_gsr = QPushButton("Instalar motor (Flatpak)")
+        self._btn_install_gsr = QPushButton("Instalar motor de Clips")
         self._btn_install_gsr.setObjectName("AccentBtn")
         self._btn_install_gsr.setVisible(False)
         self._btn_install_gsr.clicked.connect(self._on_install_gsr)
@@ -774,7 +774,17 @@ class ClipsTabWidget(QWidget):
             )
 
     def _refresh_install_hints(self) -> None:
-        self._btn_install_gsr.setVisible(detect_gsr_backend() is None)
+        missing_gsr = detect_gsr_backend() is None
+        if missing_gsr:
+            gsr_opt = next(
+                (o for o in check_optional_dependencies() if o.id == "gsr"),
+                None,
+            )
+            if gsr_opt is not None and "gpu-screen-recorder" in gsr_opt.packages:
+                self._btn_install_gsr.setText("Instalar motor (pacman)")
+            else:
+                self._btn_install_gsr.setText("Instalar motor (Flatpak)")
+        self._btn_install_gsr.setVisible(missing_gsr)
         missing_model = vosk_is_available() and find_vosk_model_dir() is None
         self._btn_dl_model.setVisible(missing_model)
 
@@ -1008,15 +1018,15 @@ class ClipsTabWidget(QWidget):
 
     def _on_install_gsr(self) -> None:
         self._btn_install_gsr.setEnabled(False)
-        self._set_feedback("Instalando GPU Screen Recorder (Flatpak)...", "warn")
+        self._set_feedback("Instalando GPU Screen Recorder...", "warn")
         QApplication.processEvents()
-        ok, msg = install_gsr_flatpak_user()
+        ok, msg = install_optional_dependency("gsr")
         self._btn_install_gsr.setEnabled(True)
         self._refresh_install_hints()
         self._populate_devices()
         self._set_feedback(msg, "ok" if ok else "err")
         if not ok:
-            QMessageBox.warning(self, "Instalación Flatpak", msg)
+            QMessageBox.warning(self, "Instalación de GPU Screen Recorder", msg)
 
     # ── Voice Trigger ──
 

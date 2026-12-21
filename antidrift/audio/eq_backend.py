@@ -744,8 +744,11 @@ def _ensure_eq_systemd_unit(pipewire_bin: str) -> bool:
     unit_text = (
         "[Unit]\n"
         "Description=Anti-Drift Studio System Equalizer (PipeWire)\n"
-        "After=pipewire.service\n"
-        "PartOf=pipewire.service\n\n"
+        "After=pipewire.service pipewire-pulse.service wireplumber.service\n"
+        "Wants=wireplumber.service\n"
+        "PartOf=pipewire.service\n"
+        "StartLimitIntervalSec=30\n"
+        "StartLimitBurst=10\n\n"
         "[Service]\n"
         f"ExecStart={pipewire_bin} -c {EQ_CONF_PATH}\n"
         "Restart=on-failure\n"

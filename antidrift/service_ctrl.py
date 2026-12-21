@@ -424,11 +424,12 @@ def build_clips_service_unit(
     return (
         "[Unit]\n"
         "Description=Anti-Drift Studio Clips, Hotkeys & Voice Daemon\n"
-        "After=graphical-session.target pipewire.service pipewire-pulse.service\n"
+        "After=graphical-session.target plasma-workspace.target pipewire.service pipewire-pulse.service wireplumber.service\n"
         "PartOf=graphical-session.target\n"
         "\n"
         "[Service]\n"
         "Type=simple\n"
+        "Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin\n"
         f"WorkingDirectory={root}\n"
         f"ExecStart={shlex.quote(str(python_bin))} -m antidrift.clips.daemon\n"
         "Restart=on-failure\n"

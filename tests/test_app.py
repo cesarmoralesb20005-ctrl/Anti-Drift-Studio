@@ -1621,7 +1621,18 @@ class UpdaterTests(unittest.TestCase):
             self.assertIn("feat: version 1.1.0", res.remote_message)
 
             # Apply update
-            ok, msg, restart_rec = apply_update(project_root=client)
+            old_xdg = os.environ.get("XDG_CONFIG_HOME")
+            os.environ["XDG_CONFIG_HOME"] = str(base / "xdg_cfg")
+            try:
+                ok, msg, restart_rec = apply_update(
+                    project_root=client,
+                    stamp_path=base / "stamp",
+                )
+            finally:
+                if old_xdg is None:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = old_xdg
             self.assertTrue(ok, msg)
             self.assertTrue(restart_rec)
             self.assertIn('version = "1.1.0"', (client / "pyproject.toml").read_text(encoding="utf-8"))
@@ -3161,6 +3172,46 @@ class GameSirExtraButtonsTests(unittest.TestCase):
                     os.environ.pop("XDG_CONFIG_HOME", None)
                 else:
                     os.environ["XDG_CONFIG_HOME"] = old_xdg
+
+    def test_clips_daemon_boot_env_wait_and_unit_ordering(self) -> None:
+        import threading
+        from unittest import mock
+        from antidrift.clips import daemon as clips_daemon
+        from antidrift.service_ctrl import build_clips_service_unit
+
+        unit_txt = build_clips_service_unit(project_root=Path("/opt/antidrift"))
+        self.assertIn("plasma-workspace.target", unit_txt)
+        self.assertIn("wireplumber.service", unit_txt)
+        self.assertIn("Environment=PATH=%h/.local/bin", unit_txt)
+
+        fake_env = {
+            "DISPLAY": "",
+            "WAYLAND_DISPLAY": "",
+            "XDG_SESSION_TYPE": "",
+            "XDG_CURRENT_DESKTOP": "",
+            "PATH": "/usr/bin",
+        }
+        calls = {"n": 0}
+
+        def fake_run(cmd, **_kw):
+            calls["n"] += 1
+            if calls["n"] >= 2:
+                return mock.Mock(
+                    returncode=0,
+                    stdout="WAYLAND_DISPLAY=wayland-1\nDISPLAY=:0\nXDG_SESSION_TYPE=wayland\nXDG_CURRENT_DESKTOP=KDE\n",
+                )
+            return mock.Mock(returncode=0, stdout="HOME=/home/vm\n")
+
+        stop_ev = threading.Event()
+        with (
+            mock.patch.dict(os.environ, fake_env, clear=True),
+            mock.patch("antidrift.clips.daemon.shutil.which", return_value="/usr/bin/systemctl"),
+            mock.patch("antidrift.clips.daemon.subprocess.run", side_effect=fake_run),
+            mock.patch("antidrift.clips.daemon._kde_kglobalaccel_owned", return_value=True),
+        ):
+            clips_daemon._wait_for_graphical_session_env(stop_ev, timeout_sec=3.0)
+            self.assertEqual(os.environ.get("WAYLAND_DISPLAY"), "wayland-1")
+            self.assertEqual(os.environ.get("XDG_CURRENT_DESKTOP"), "KDE")
 
 
 if __name__ == "__main__":

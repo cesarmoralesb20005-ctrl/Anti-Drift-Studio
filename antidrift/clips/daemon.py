@@ -532,6 +532,89 @@ class ClipsDaemon:
         return 0
 
 
+def _sync_systemd_user_display_env() -> bool:
+    """Import active session display env vars from systemd --user into os.environ."""
+    local_bin = str(Path.home() / ".local" / "bin")
+    cur_path = os.environ.get("PATH", "")
+    if local_bin and local_bin not in cur_path.split(":"):
+        os.environ["PATH"] = f"{local_bin}:{cur_path}" if cur_path else local_bin
+
+    if not shutil.which("systemctl"):
+        return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    try:
+        proc = subprocess.run(
+            ["systemctl", "--user", "show-environment"],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        if proc.returncode == 0:
+            wanted = {
+                "DISPLAY",
+                "WAYLAND_DISPLAY",
+                "XDG_SESSION_TYPE",
+                "XDG_CURRENT_DESKTOP",
+                "XAUTHORITY",
+                "XDG_RUNTIME_DIR",
+                "DBUS_SESSION_BUS_ADDRESS",
+            }
+            for line in proc.stdout.splitlines():
+                if "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                if k in wanted and v and not os.environ.get(k):
+                    os.environ[k] = v.strip().strip("'\"")
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def _kde_kglobalaccel_owned() -> bool:
+    try:
+        from jeepney import DBusAddress, new_method_call
+        from jeepney.io.blocking import open_dbus_connection
+
+        conn = open_dbus_connection(bus="SESSION")
+        try:
+            addr = DBusAddress(
+                "/org/freedesktop/DBus",
+                bus_name="org.freedesktop.DBus",
+                interface="org.freedesktop.DBus",
+            )
+            rep = conn.send_and_get_reply(
+                new_method_call(addr, "NameHasOwner", "s", ("org.kde.kglobalaccel",))
+            )
+            return bool(rep.body and rep.body[0])
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
+def _wait_for_graphical_session_env(
+    stop_event: threading.Event,
+    timeout_sec: float = 15.0,
+) -> None:
+    """Wait briefly on boot until systemd --user has display vars & KDE KGlobalAccel."""
+    deadline = time.monotonic() + max(0.0, timeout_sec)
+    while not stop_event.is_set():
+        if _sync_systemd_user_display_env():
+            break
+        if time.monotonic() >= deadline:
+            return
+        if stop_event.wait(0.5):
+            return
+
+    if "kde" in os.environ.get("XDG_CURRENT_DESKTOP", "").lower():
+        kde_deadline = min(deadline, time.monotonic() + 6.0)
+        while not stop_event.is_set() and not _kde_kglobalaccel_owned():
+            if time.monotonic() >= kde_deadline:
+                break
+            if stop_event.wait(0.4):
+                break
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Anti-Drift Studio Clips & Voice Daemon")
     parser.add_argument(
@@ -571,6 +654,9 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(signal, "SIGHUP"):
         signal.signal(signal.SIGHUP, _on_hup)
 
+    _wait_for_graphical_session_env(daemon._stop_event)
+    if daemon._stop_event.is_set():
+        return 0
     return daemon.run_forever()
 
 
