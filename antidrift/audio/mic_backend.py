@@ -11,7 +11,13 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .mic_config import MicConsoleConfig, compute_mic_dsp_params
+from .mic_config import (
+    MIC_EQ_FREQS,
+    MIC_EQ_Q,
+    MIC_EQ_TYPES,
+    MicConsoleConfig,
+    compute_mic_dsp_params,
+)
 
 MIC_SOURCE_NAME = "antidrift_mic_source"
 MIC_SOURCE_DESC = "Anti-Drift V8S Mic"
@@ -278,16 +284,17 @@ def generate_pipewire_mic_conf(cfg: MicConsoleConfig, target_source: str = "") -
     obs_gate_so = _find_ladspa_plugin("obs_gate_ladspa.so")
     gate_so = None if obs_gate_so else _find_ladspa_plugin("gate_1410.so")
     comp_so = _find_ladspa_plugin("sc4m_1916.so")
-    echo_so = _find_ladspa_plugin("plate_1423.so")
     limit_so = _find_ladspa_plugin("fast_lookahead_limiter_1913.so")
 
     # ── Build linear voice DSP graph nodes ──
     nodes: list[str] = [
         '                    { type = builtin name = mic_in label = copy }',
+        f'                    {{ type = builtin name = mic_pre label = linear control = {{ "Mult" = {dsp["pre_gain_mult"]:.4f} }} }}',
         f'                    {{ type = builtin name = mic_hp label = bq_highpass control = {{ "Freq" = {dsp["hp_freq"]:.1f} "Q" = 0.707 }} }}',
     ]
     chain_ports: list[tuple[str, str]] = [
         ("mic_in:In", "mic_in:Out"),
+        ("mic_pre:In", "mic_pre:Out"),
         ("mic_hp:In", "mic_hp:Out"),
     ]
 
@@ -334,25 +341,32 @@ def generate_pipewire_mic_conf(cfg: MicConsoleConfig, target_source: str = "") -
         )
         chain_ports.append(("mic_comp:Input", "mic_comp:Output"))
 
-    # Voice-tuned 3-band EQ placed AFTER compressor so bass/treble boosts aren't squashed by compression
-    nodes.extend([
-        f'                    {{ type = builtin name = mic_bass label = bq_lowshelf control = {{ "Freq" = 240.0 "Q" = 0.650 "Gain" = {dsp["bass_db"]:.2f} }} }}',
-        f'                    {{ type = builtin name = mic_mid label = bq_peaking control = {{ "Freq" = 1100.0 "Q" = 0.750 "Gain" = {dsp["mid_db"]:.2f} }} }}',
-        f'                    {{ type = builtin name = mic_treble label = bq_highshelf control = {{ "Freq" = 4500.0 "Q" = 0.707 "Gain" = {dsp["treble_db"]:.2f} }} }}',
-    ])
-    chain_ports.extend([
-        ("mic_bass:In", "mic_bass:Out"),
-        ("mic_mid:In", "mic_mid:Out"),
-        ("mic_treble:In", "mic_treble:Out"),
-    ])
+    # 7-band vocal parametric EQ + pre-EQ auto-headroom trim AFTER compressor
+    nodes.append(
+        f'                    {{ type = builtin name = mic_eq_trim label = linear control = {{ "Mult" = {dsp["eq_trim_mult"]:.4f} }} }}'
+    )
+    chain_ports.append(("mic_eq_trim:In", "mic_eq_trim:Out"))
 
-    if echo_so:
+    for idx, (ftype, freq, q, gain_db) in enumerate(
+        zip(MIC_EQ_TYPES, MIC_EQ_FREQS, MIC_EQ_Q, dsp["eq_bands"])
+    ):
+        node_name = f"mic_eq_{idx}"
+        label = f"bq_{ftype}"
         nodes.append(
-            f'                    {{ type = ladspa name = mic_echo plugin = "{echo_so}" label = "plate" control = {{ '
-            f'"Reverb time" = {dsp["echo_time"]:.2f} "Damping" = {dsp["echo_damp"]:.2f} '
-            f'"Dry/wet mix" = {dsp["echo_wet"]:.3f} }} }}'
+            f'                    {{ type = builtin name = {node_name} label = {label} control = {{ "Freq" = {float(freq):.1f} "Q" = {float(q):.3f} "Gain" = {float(gain_db):.2f} }} }}'
         )
-        chain_ports.append(("mic_echo:Input", "mic_echo:Left output"))
+        chain_ports.append((f"{node_name}:In", f"{node_name}:Out"))
+
+    # Built-in PipeWire dual-tap V8S Vocal Echo (dry passthrough + warm lowpassed echo + room slap)
+    nodes.extend([
+        '                    { type = builtin name = mic_echo_in label = copy }',
+        f'                    {{ type = builtin name = mic_echo_dly label = delay config = {{ "max-delay" = 1 }} control = {{ "Delay (s)" = {dsp["echo_delay_s"]:.4f} "Feedback" = {dsp["echo_feedback"]:.3f} "Feedforward" = 0.0 }} }}',
+        '                    { type = builtin name = mic_echo_lp label = bq_lowpass control = { "Freq" = 3800.0 "Q" = 0.707 } }',
+        f'                    {{ type = builtin name = mic_echo_slap label = delay config = {{ "max-delay" = 1 }} control = {{ "Delay (s)" = {dsp["echo_slap_s"]:.4f} "Feedback" = {dsp["echo_slap_fb"]:.3f} "Feedforward" = 0.0 }} }}',
+        '                    { type = builtin name = mic_echo_lp2 label = bq_lowpass control = { "Freq" = 3200.0 "Q" = 0.707 } }',
+        f'                    {{ type = builtin name = mic_echo_mix label = mixer control = {{ "Gain 1" = 1.000 "Gain 2" = {dsp["echo_wet"]:.3f} "Gain 3" = {dsp["echo_slap_wet"]:.3f} }} }}',
+    ])
+    chain_ports.append(("mic_echo_in:In", "mic_echo_mix:Out"))
 
     nodes.append(
         f'                    {{ type = builtin name = mic_gain label = linear control = {{ "Mult" = {dsp["output_mult"]:.4f} }} }}'
@@ -364,6 +378,17 @@ def generate_pipewire_mic_conf(cfg: MicConsoleConfig, target_source: str = "") -
         out_port = chain_ports[idx][1]
         in_port = chain_ports[idx + 1][0]
         links.append(f'                    {{ output = "{out_port}" input = "{in_port}" }}')
+
+    # Wire internal parallel paths of mic_echo_in -> (dry + main delay + room slap) -> mic_echo_mix
+    links.extend([
+        '                    { output = "mic_echo_in:Out" input = "mic_echo_mix:In 1" }',
+        '                    { output = "mic_echo_in:Out" input = "mic_echo_dly:In" }',
+        '                    { output = "mic_echo_dly:Out" input = "mic_echo_lp:In" }',
+        '                    { output = "mic_echo_lp:Out" input = "mic_echo_mix:In 2" }',
+        '                    { output = "mic_echo_in:Out" input = "mic_echo_slap:In" }',
+        '                    { output = "mic_echo_slap:Out" input = "mic_echo_lp2:In" }',
+        '                    { output = "mic_echo_lp2:Out" input = "mic_echo_mix:In 3" }',
+    ])
 
     last_out = chain_ports[-1][1]
     if limit_so:
@@ -527,6 +552,12 @@ def _node_has_obs_nr_graph(cap_node: dict | None) -> bool:
         return False
     if need_gt and "mic_obs_gate:Open Threshold (dB)" not in joined:
         return False
+    if "mic_pre:Mult" not in joined or "mic_eq_trim:Mult" not in joined:
+        return False
+    if "mic_eq_0:Gain" not in joined or f"mic_eq_{len(MIC_EQ_FREQS) - 1}:Gain" not in joined:
+        return False
+    if "mic_echo_dly:Feedback" not in joined or "mic_echo_mix:Gain 2" not in joined:
+        return False
     return True
 
 
@@ -543,17 +574,18 @@ def apply_mic_live_params(cfg: MicConsoleConfig) -> bool:
     dsp = compute_mic_dsp_params(cfg)
 
     tokens = [
+        f'"mic_pre:Mult" {dsp["pre_gain_mult"]:.4f}',
         f'"mic_hp:Freq" {dsp["hp_freq"]:.1f}',
-        '"mic_bass:Freq" 240.0',
-        '"mic_bass:Q" 0.650',
-        f'"mic_bass:Gain" {dsp["bass_db"]:.2f}',
-        '"mic_mid:Freq" 1100.0',
-        '"mic_mid:Q" 0.750',
-        f'"mic_mid:Gain" {dsp["mid_db"]:.2f}',
-        '"mic_treble:Freq" 4500.0',
-        f'"mic_treble:Gain" {dsp["treble_db"]:.2f}',
+        f'"mic_eq_trim:Mult" {dsp["eq_trim_mult"]:.4f}',
         f'"mic_gain:Mult" {dsp["output_mult"]:.4f}',
     ]
+    for idx, (freq, q, gain_db) in enumerate(zip(MIC_EQ_FREQS, MIC_EQ_Q, dsp["eq_bands"])):
+        node_name = f"mic_eq_{idx}"
+        tokens.extend([
+            f'"{node_name}:Freq" {float(freq):.1f}',
+            f'"{node_name}:Q" {float(q):.3f}',
+            f'"{node_name}:Gain" {float(gain_db):.2f}',
+        ])
     if _find_ladspa_plugin("librnnoise_ladspa.so"):
         tokens.extend([
             f'"mic_rnnoise:VAD Threshold (%)" {dsp["rnnoise_vad_pct"]:.1f}',
@@ -584,11 +616,14 @@ def apply_mic_live_params(cfg: MicConsoleConfig) -> bool:
             f'"mic_comp:Ratio (1:n)" {dsp["comp_ratio"]:.2f}',
             f'"mic_comp:Makeup gain (dB)" {dsp["comp_makeup_db"]:.2f}',
         ])
-    if _find_ladspa_plugin("plate_1423.so"):
-        tokens.extend([
-            f'"mic_echo:Reverb time" {dsp["echo_time"]:.2f}',
-            f'"mic_echo:Dry/wet mix" {dsp["echo_wet"]:.3f}',
-        ])
+    tokens.extend([
+        f'"mic_echo_dly:Delay (s)" {dsp["echo_delay_s"]:.4f}',
+        f'"mic_echo_dly:Feedback" {dsp["echo_feedback"]:.3f}',
+        f'"mic_echo_slap:Delay (s)" {dsp["echo_slap_s"]:.4f}',
+        f'"mic_echo_slap:Feedback" {dsp["echo_slap_fb"]:.3f}',
+        f'"mic_echo_mix:Gain 2" {dsp["echo_wet"]:.3f}',
+        f'"mic_echo_mix:Gain 3" {dsp["echo_slap_wet"]:.3f}',
+    ])
 
     pod = "{ params = [ " + " ".join(tokens) + " ] }"
     rc, _, _ = _run(["pw-cli", "s", str(nid), "Props", pod], timeout=1.5)

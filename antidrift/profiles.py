@@ -92,6 +92,15 @@ class GameProfile:
         return replace(base, **updates).clamped()
 
 
+_VALID_CONTROLLER_FAMILIES: tuple[str, ...] = (
+    "xbox",
+    "playstation",
+    "nintendo_pro",
+    "joycon",
+    "wheel",
+)
+
+
 @dataclass
 class ProfileStore:
     """Profiles file payload including active profile id and app preferences."""
@@ -103,6 +112,7 @@ class ProfileStore:
     sound_profile: str = "frutiger"
     ui_theme: str = "solid_dark"
     controller_view_mode: str = "2d"  # "2d" | "3d"
+    controller_family_override: str = ""  # "" = auto, or one of _VALID_CONTROLLER_FAMILIES
     controller_3d_colors: dict[str, str] = field(default_factory=dict)
 
 
@@ -237,6 +247,8 @@ def load_profile_store(path: Path | None = None) -> ProfileStore:
             profiles = default_profiles()
         raw_view = str(data.get("controller_view_mode", "2d") or "2d").strip().lower()
         view_mode = raw_view if raw_view in ("2d", "3d") else "2d"
+        raw_family = str(data.get("controller_family_override", "") or "").strip().lower()
+        family_override = raw_family if raw_family in _VALID_CONTROLLER_FAMILIES else ""
         raw_colors = data.get("controller_3d_colors")
         colors_map = (
             {str(k): str(v) for k, v in raw_colors.items() if isinstance(k, str) and isinstance(v, str)}
@@ -251,6 +263,7 @@ def load_profile_store(path: Path | None = None) -> ProfileStore:
             sound_profile=str(data.get("sound_profile", "frutiger") or "frutiger"),
             ui_theme=str(data.get("ui_theme", "solid_dark") or "solid_dark"),
             controller_view_mode=view_mode,
+            controller_family_override=family_override,
             controller_3d_colors=colors_map,
         )
     except (OSError, ValueError, TypeError):
@@ -275,6 +288,7 @@ def save_profile_store(
         "sound_profile": store.sound_profile,
         "ui_theme": store.ui_theme,
         "controller_view_mode": store.controller_view_mode,
+        "controller_family_override": store.controller_family_override,
         "controller_3d_colors": dict(store.controller_3d_colors or {}),
         "profiles": [asdict(p) for p in store.profiles],
     }

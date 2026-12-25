@@ -94,7 +94,9 @@ from .clips.sound_fx import (
     set_sound_profile,
 )
 from .b7rl.b7rl_tab import B7rlTabWidget
+from .bigpicture import BigPictureWindow
 from .mangohud.mh_tab import MangoHudTabWidget
+from .mouse.mouse_tab import MouseTabWidget
 from .evdev_reader import (
     ControllerReaderThread,
     ControllerState,
@@ -912,6 +914,7 @@ class MainWindow(QMainWindow):
 
         self._last_update_result: UpdateCheckResult | None = None
         self._upd_check_manual = False
+        self._big_picture_win: BigPictureWindow | None = None
 
         if start_reader:
             app_inst = QApplication.instance()
@@ -1013,8 +1016,13 @@ class MainWindow(QMainWindow):
             self._clips_tab.shutdown()
         if hasattr(self, "_b7rl_tab"):
             self._b7rl_tab.shutdown()
+        if hasattr(self, "_mouse_tab"):
+            self._mouse_tab.shutdown()
         if hasattr(self, "_macros_tab"):
             self._macros_tab.stop_preview()
+        if getattr(self, "_big_picture_win", None) is not None:
+            self._big_picture_win.close_big_picture()
+            self._big_picture_win.close()
         if self._reader is not None:
             self._reader.stop()
         if hasattr(self, "_tray") and self._tray is not None:
@@ -1038,6 +1046,9 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         act_show = menu.addAction("Mostrar / Ocultar ventana")
         act_show.triggered.connect(self._toggle_window_visibility)
+
+        act_bp = menu.addAction("Abrir Modo Big Picture")
+        act_bp.triggered.connect(lambda: self.open_big_picture(0))
 
         self._tray_protect_action = menu.addAction("Protección: ACTIVA")
         self._tray_protect_action.triggered.connect(self._on_toggle_protection)
@@ -1065,6 +1076,25 @@ class MainWindow(QMainWindow):
         else:
             self.showNormal()
             self.activateWindow()
+
+    def open_big_picture(self, tab_index: int = 0) -> None:
+        """Open fullscreen Tahoe Liquid Glass Big Picture Mode via button trigger."""
+        if self._big_picture_win is None:
+            self._big_picture_win = BigPictureWindow(self)
+            self._big_picture_win.closed.connect(self._on_big_picture_closed)
+        self._big_picture_win.open_big_picture(tab_index=tab_index)
+
+    def close_big_picture(self) -> None:
+        """Close Big Picture Mode if currently active."""
+        if self._big_picture_win is not None:
+            self._big_picture_win.close_big_picture()
+
+    def _on_big_picture_closed(self) -> None:
+        self._refresh_profile_selector()
+        if not self.isVisible():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
 
     def _build_ui(self) -> None:
         root = GridRootWidget()
@@ -1139,6 +1169,15 @@ class MainWindow(QMainWindow):
         self._update_btn.clicked.connect(self._on_apply_update_clicked)
         lay.addWidget(self._update_btn)
 
+        self._big_picture_btn = QPushButton("✦ Big Picture")
+        self._big_picture_btn.setObjectName("PrimaryBtn")
+        self._big_picture_btn.setCursor(Qt.PointingHandCursor)
+        self._big_picture_btn.setToolTip(
+            "Abrir Modo Big Picture (interfaz fullscreen Liquid Glass enfocada en videojuegos)"
+        )
+        self._big_picture_btn.clicked.connect(lambda: self.open_big_picture(0))
+        lay.addWidget(self._big_picture_btn)
+
         self._protect_btn = QPushButton("Protección: ...")
         self._protect_btn.setObjectName("ProtectToggleOff")
         self._protect_btn.clicked.connect(self._on_toggle_protection)
@@ -1169,7 +1208,8 @@ class MainWindow(QMainWindow):
         self._hz_badge.setToolTip("Frecuencia real de reporte del mando en Hz")
         top_row.addWidget(self._hz_badge)
 
-        self._family_override: str | None = None
+        saved_family = self._profile_store.controller_family_override or None
+        self._family_override: str | None = saved_family
         self._family_btn = QPushButton("Auto: Xbox ▾")
         self._family_btn.setObjectName("MiniPill")
         self._family_btn.setToolTip(
@@ -1232,11 +1272,13 @@ class MainWindow(QMainWindow):
 
         self._ctrl_view_stack = QStackedWidget()
         self._controller_widget = ControllerWidget()
+        self._controller_widget.set_family_override(self._family_override)
         self._controller_widget.simulated_state_changed.connect(
             self._on_simulated_preview_state
         )
         self._ctrl_view_stack.addWidget(self._controller_widget)
         self._controller_3d_widget: Controller3DWidget | None = None
+        self._refresh_family_badge()
         self._gunsmith_stage: GunsmithStageWidget | None = None
         self._active_view_mode: str = "2d"
         c_lay.addWidget(self._ctrl_view_stack, 1)
@@ -1322,6 +1364,9 @@ class MainWindow(QMainWindow):
         self._b7rl_tab = B7rlTabWidget()
         tabs.addTab(self._b7rl_tab, "Rocket League HUD")
         b7rl_idx = tabs.indexOf(self._b7rl_tab)
+        self._mouse_tab = MouseTabWidget(start_background=self._start_reader)
+        tabs.addTab(self._mouse_tab, "Mouse Studio 2D")
+        mouse_idx = tabs.indexOf(self._mouse_tab)
         tabs.addTab(self._build_settings_tab(), "Ajustes")
 
         def _on_tab_changed(idx: int) -> None:
@@ -1337,12 +1382,15 @@ class MainWindow(QMainWindow):
                 self._mangohud_tab.refresh_open_windows()
             elif idx == b7rl_idx:
                 self._b7rl_tab.refresh_status()
+            elif idx == mouse_idx:
+                self._mouse_tab.refresh_device_presence()
 
         tabs.currentChanged.connect(_on_tab_changed)
         self._clips_tab_idx = clips_idx
         self._eq_tab_idx = eq_idx
         self._mh_tab_idx = mh_idx
         self._b7rl_tab_idx = b7rl_idx
+        self._mouse_tab_idx = mouse_idx
 
     def _apply_controller_panel_visibility(self, show: bool, *, animate: bool = True) -> None:
         """Show the live controller drawer ONLY on Arreglar Drift in 2D mode."""
@@ -3330,9 +3378,9 @@ class MainWindow(QMainWindow):
             btn.setChecked(m == mode_id)
             btn.blockSignals(False)
         if mode_id == "wheel":
-            self._set_preview_family("wheel")
+            self._set_preview_family("wheel", persist=False)
         elif mode_id in ("auto", "gamepad") and self._family_override == "wheel":
-            self._set_preview_family(None)
+            self._set_preview_family(None, persist=False)
         self._sync_active_input_mode()
         self._sync_previews()
 
@@ -3616,13 +3664,22 @@ class MainWindow(QMainWindow):
         self._cal_info.setText(reason)
         self.statusBar().showMessage(reason, 4000)
 
-    def _set_preview_family(self, family: str | None) -> None:
+    def _set_preview_family(self, family: str | None, persist: bool = True) -> None:
         self._family_override = family
         self._controller_widget.set_family_override(family)
         if getattr(self, "_controller_3d_widget", None) is not None:
             self._controller_3d_widget.set_family_override(family)
         if getattr(self, "_gunsmith_stage", None) is not None:
             self._gunsmith_stage.set_family_override(family)
+        if persist:
+            clean_family = (
+                family
+                if family in ("xbox", "playstation", "nintendo_pro", "joycon", "wheel")
+                else ""
+            )
+            if self._profile_store.controller_family_override != clean_family:
+                self._profile_store.controller_family_override = clean_family
+                save_profile_store(self._profile_store)
         self._sync_active_input_mode()
         self._refresh_family_badge()
 
@@ -3732,6 +3789,8 @@ class MainWindow(QMainWindow):
             self._macros_tab.update_detected_extra_keys(extra_keys)
         if hasattr(self, "_clips_tab"):
             self._clips_tab.process_controller_state(state)
+        if getattr(self, "_big_picture_win", None) is not None and self._big_picture_win.isVisible():
+            self._big_picture_win.feed_controller_state(state)
         self._check_connection_sounds(state)
         self._check_battery_sounds(state)
 

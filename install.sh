@@ -225,6 +225,15 @@ if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
 fi
 
+if [ ! -f /etc/udev/rules.d/70-antidrift-mouse.rules ]; then
+    echo "Configurando permisos udev para Mouse Attack Shark X8 SE (1d57:fa60)..."
+    run_as_root bash -c 'cat > /etc/udev/rules.d/70-antidrift-mouse.rules <<RULE
+# Anti-Drift Studio: acceso de usuario a ratones Attack Shark X8 SE (hidraw)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d57", MODE="0660", TAG+="uaccess"
+RULE
+chmod 0644 /etc/udev/rules.d/70-antidrift-mouse.rules && udevadm control --reload-rules && udevadm trigger --subsystem-match=hidraw' || echo "Aviso: podrás dar permisos udev al ratón luego desde la pestaña Mouse (X8 SE)."
+fi
+
 if [ ! -e /dev/uinput ] || [ ! -w /dev/uinput ] || ! id -nG 2>/dev/null | tr ' ' '\n' | grep -qx "input"; then
     echo ""
     echo "AVISO: Verifica permisos de /dev/uinput o pertenencia al grupo 'input' para leer mandos:"

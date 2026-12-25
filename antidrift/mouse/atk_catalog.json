@@ -1,0 +1,5711 @@
+{
+  "source": "ATK HUB 3.2.38",
+  "models": [
+    {
+      "model_id": "atk_compx_atk_a9",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9",
+      "short_name": "ATK A9",
+      "vid_pids": [
+        [
+          14139,
+          4439
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,99"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_2_0_nk",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 2.0 NK",
+      "short_name": "ATK A9 2.0 NK",
+      "vid_pids": [
+        [
+          14139,
+          4643
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,3"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_3_0_nk",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 3.0 NK",
+      "short_name": "ATK A9 3.0 NK",
+      "vid_pids": [
+        [
+          14139,
+          4869
+        ],
+        [
+          14139,
+          4942
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 26000,
+      "sensors": [
+        "CORE26K"
+      ],
+      "cid_mids": [
+        "2,29",
+        "2,38"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_air",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 Air (BITMOUSE)",
+      "short_name": "ATK A9 Air",
+      "vid_pids": [
+        [
+          14139,
+          4931
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,26"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_air",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 Air (COMPX)",
+      "short_name": "ATK A9 Air",
+      "vid_pids": [
+        [
+          14139,
+          4618
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,21"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_air_2",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 Air + (BITMOUSE)",
+      "short_name": "ATK A9 Air +",
+      "vid_pids": [
+        [
+          14139,
+          4744
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,6"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_air_2",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 Air + (COMPX)",
+      "short_name": "ATK A9 Air +",
+      "vid_pids": [
+        [
+          14139,
+          4735
+        ],
+        [
+          14139,
+          4755
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,40",
+        "1,54"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_mag",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 MAG",
+      "short_name": "ATK A9 MAG",
+      "vid_pids": [
+        [
+          14139,
+          4928
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "2,134"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_mini",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 Mini (BITMOUSE)",
+      "short_name": "ATK A9 Mini",
+      "vid_pids": [
+        [
+          14139,
+          4712
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,16"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_mini",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 Mini (COMPX)",
+      "short_name": "ATK A9 Mini",
+      "vid_pids": [
+        [
+          14139,
+          4694
+        ],
+        [
+          14139,
+          4698
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,27",
+        "1,28"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_mini_2",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 Mini + (BITMOUSE)",
+      "short_name": "ATK A9 Mini +",
+      "vid_pids": [
+        [
+          14139,
+          4689
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,4"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_mini_2",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 Mini + (COMPX)",
+      "short_name": "ATK A9 Mini +",
+      "vid_pids": [
+        [
+          14139,
+          4713
+        ],
+        [
+          14139,
+          4750
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,31",
+        "1,52"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_mini_sprigatito_edition",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 Mini SPRIGATITO Edition",
+      "short_name": "ATK A9 Mini SPRIGATITO Edition",
+      "vid_pids": [
+        [
+          14139,
+          4923
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,91"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_nb",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 NB",
+      "short_name": "ATK A9 NB",
+      "vid_pids": [
+        [
+          14139,
+          4677
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,120"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_nb_ultra",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 NB ULTRA (BITMOUSE)",
+      "short_name": "ATK A9 NB ULTRA",
+      "vid_pids": [
+        [
+          14139,
+          4816
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,20"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_atk_a9_nb_ultra",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 NB ULTRA (COMPX)",
+      "short_name": "ATK A9 NB ULTRA",
+      "vid_pids": [
+        [
+          14139,
+          4595
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,115"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_nb_ultra_2",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 NB ULTRA +",
+      "short_name": "ATK A9 NB ULTRA +",
+      "vid_pids": [
+        [
+          14139,
+          4779
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "2,129"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_nk",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 NK",
+      "short_name": "ATK A9 NK",
+      "vid_pids": [
+        [
+          14139,
+          4374
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,84"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_plus_3_0_nk",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 Plus 3.0 NK",
+      "short_name": "ATK A9 Plus 3.0 NK",
+      "vid_pids": [
+        [
+          14139,
+          4919
+        ],
+        [
+          14139,
+          4943
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,34",
+        "2,40"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_plus_nk",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 Plus NK (BITMOUSE)",
+      "short_name": "ATK A9 Plus NK",
+      "vid_pids": [
+        [
+          14139,
+          4644
+        ],
+        [
+          14139,
+          4707
+        ],
+        [
+          14139,
+          4864
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3395Ultra",
+        "PAW3950DM",
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,13",
+        "2,26",
+        "2,4"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_atk_a9_plus_nk",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 Plus NK (COMPX)",
+      "short_name": "ATK A9 Plus NK",
+      "vid_pids": [
+        [
+          14139,
+          4373
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395"
+      ],
+      "cid_mids": [
+        "2,83"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_holtek_atk_a9_pro",
+      "brand": "ATK",
+      "provider": "HOLTEK",
+      "driver_id": "atk_holtek",
+      "display_name": "ATK A9 Pro",
+      "short_name": "ATK A9 Pro",
+      "vid_pids": [
+        [
+          14139,
+          4397
+        ]
+      ],
+      "usage_page": 65296,
+      "usage": 1,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395Ultra"
+      ],
+      "cid_mids": [
+        "2,2"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_pro_max",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 Pro Max (COMPX)",
+      "short_name": "ATK A9 Pro Max",
+      "vid_pids": [
+        [
+          14139,
+          4375
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395Ultra"
+      ],
+      "cid_mids": [
+        "2,85"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_hechi_atk_a9_pro_max",
+      "brand": "ATK",
+      "provider": "HECHI",
+      "driver_id": "atk_hechi",
+      "display_name": "ATK A9 PRO MAX (HECHI)",
+      "short_name": "ATK A9 PRO MAX",
+      "vid_pids": [
+        [
+          14139,
+          4423
+        ]
+      ],
+      "usage_page": 65440,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395Ultra"
+      ],
+      "cid_mids": [
+        "0,0"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_pro_max_2_0_nk",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 Pro Max 2.0 NK",
+      "short_name": "ATK A9 Pro Max 2.0 NK",
+      "vid_pids": [
+        [
+          14139,
+          4571
+        ],
+        [
+          14139,
+          4708
+        ],
+        [
+          14139,
+          4865
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3395Ultra",
+        "PAW3950DM",
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,1",
+        "2,14",
+        "2,27"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_pro_max_3_0_nk",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 Pro Max 3.0 NK",
+      "short_name": "ATK A9 Pro Max 3.0 NK",
+      "vid_pids": [
+        [
+          14139,
+          4920
+        ],
+        [
+          14139,
+          4944
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,35",
+        "2,41"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_se_3_0_nk",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 SE 3.0 NK",
+      "short_name": "ATK A9 SE 3.0 NK",
+      "vid_pids": [
+        [
+          14139,
+          4879
+        ],
+        [
+          14139,
+          4941
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 16000,
+      "sensors": [
+        "PAW3315"
+      ],
+      "cid_mids": [
+        "2,32",
+        "2,39"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_se_nk",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 SE NK (BITMOUSE)",
+      "short_name": "ATK A9 SE NK",
+      "vid_pids": [
+        [
+          14139,
+          4642
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 15000,
+      "sensors": [
+        "PAW3311"
+      ],
+      "cid_mids": [
+        "2,2"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_atk_a9_se_nk",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 SE NK (COMPX)",
+      "short_name": "ATK A9 SE NK",
+      "vid_pids": [
+        [
+          14139,
+          4405
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 15000,
+      "sensors": [
+        "PAW3311"
+      ],
+      "cid_mids": [
+        "2,88"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_ultimate",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 Ultimate (BITMOUSE)",
+      "short_name": "ATK A9 Ultimate",
+      "vid_pids": [
+        [
+          14139,
+          4884
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,22"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_ultimate",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 Ultimate (COMPX)",
+      "short_name": "ATK A9 Ultimate",
+      "vid_pids": [
+        [
+          14139,
+          4534
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,3"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_ultimate_2",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 Ultimate + (BITMOUSE)",
+      "short_name": "ATK A9 Ultimate +",
+      "vid_pids": [
+        [
+          14139,
+          4743
+        ],
+        [
+          14139,
+          4849
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,15",
+        "1,9"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_ultimate_2",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 Ultimate + (COMPX)",
+      "short_name": "ATK A9 Ultimate +",
+      "vid_pids": [
+        [
+          14139,
+          4734
+        ],
+        [
+          14139,
+          4754
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,39",
+        "1,53"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_ultimate_3_0",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 Ultimate 3.0",
+      "short_name": "ATK A9 Ultimate 3.0",
+      "vid_pids": [
+        [
+          14139,
+          4625
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,2"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_evision_atk_a9_ultimate_nearlink",
+      "brand": "ATK",
+      "provider": "EVISION",
+      "driver_id": "atk_evision",
+      "display_name": "ATK A9 Ultimate Nearlink",
+      "short_name": "ATK A9 Ultimate Nearlink",
+      "vid_pids": [
+        [
+          14139,
+          4533
+        ]
+      ],
+      "usage_page": 65458,
+      "usage": 1,
+      "max_dpi": 30000,
+      "sensors": [],
+      "cid_mids": [],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_atk_a9_ultimate_silent",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 Ultimate Silent",
+      "short_name": "ATK A9 Ultimate Silent",
+      "vid_pids": [
+        [
+          14139,
+          4787
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,75"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_ultra",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 Ultra",
+      "short_name": "ATK A9 Ultra",
+      "vid_pids": [
+        [
+          14139,
+          4377
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,87"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_a9_ultra_max_2_0",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK A9 ULTRA MAX 2.0 (BITMOUSE)",
+      "short_name": "ATK A9 ULTRA MAX 2.0",
+      "vid_pids": [
+        [
+          14139,
+          4751
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,7"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_ultra_max_2_0",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 ULTRA MAX 2.0 (COMPX)",
+      "short_name": "ATK A9 ULTRA MAX 2.0",
+      "vid_pids": [
+        [
+          14139,
+          4573
+        ],
+        [
+          14139,
+          4719
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3395Ultra",
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,38",
+        "1,6"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_ultra_max_2_0_tri_mode",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 Ultra Max 2.0 Tri-Mode",
+      "short_name": "ATK A9 Ultra Max 2.0 Tri-Mode",
+      "vid_pids": [
+        [
+          14139,
+          4594
+        ],
+        [
+          14139,
+          4720
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3395Ultra",
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,15",
+        "1,37"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_wireless_charging",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 Wireless Charging",
+      "short_name": "ATK A9 Wireless Charging",
+      "vid_pids": [
+        [
+          14139,
+          4806
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,71"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_a9_x",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK A9 X",
+      "short_name": "ATK A9 X",
+      "vid_pids": [
+        [
+          14139,
+          4512
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,107"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_arc_01_ultimate",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK ARC 01 ULTIMATE+",
+      "short_name": "ATK ARC 01 ULTIMATE+",
+      "vid_pids": [
+        [
+          14139,
+          4855
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,80"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_dragonfly_dragonfly_f1s",
+      "brand": "VGN / Dragonfly",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Dragonfly Dragonfly F1S",
+      "short_name": "ATK Dragonfly Dragonfly F1S",
+      "vid_pids": [
+        [
+          13652,
+          62730
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395"
+      ],
+      "cid_mids": [
+        "2,20"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_dragonfly_f1_moba",
+      "brand": "VGN / Dragonfly",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Dragonfly F1 MOBA",
+      "short_name": "ATK Dragonfly F1 MOBA",
+      "vid_pids": [
+        [
+          13652,
+          62726
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395"
+      ],
+      "cid_mids": [
+        "2,106",
+        "2,33",
+        "2,5",
+        "2,6"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_dragonfly_f1_pro",
+      "brand": "VGN / Dragonfly",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Dragonfly F1 PRO",
+      "short_name": "ATK Dragonfly F1 PRO",
+      "vid_pids": [
+        [
+          13652,
+          62722
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395"
+      ],
+      "cid_mids": [
+        "2,1",
+        "2,104",
+        "2,2"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_dragonfly_f1_pro_max",
+      "brand": "VGN / Dragonfly",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Dragonfly F1 PRO MAX",
+      "short_name": "ATK Dragonfly F1 PRO MAX",
+      "vid_pids": [
+        [
+          13652,
+          62726
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395"
+      ],
+      "cid_mids": [
+        "2,105",
+        "2,3",
+        "2,4"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_dragonfly_f1_pro_max_elden",
+      "brand": "VGN / Dragonfly",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Dragonfly F1 PRO MAX Elden",
+      "short_name": "ATK Dragonfly F1 PRO MAX Elden",
+      "vid_pids": [
+        [
+          13652,
+          62726
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395"
+      ],
+      "cid_mids": [
+        "2,48"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_dragonfly_f1_pro_max_jojo",
+      "brand": "VGN / Dragonfly",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Dragonfly F1 PRO MAX JOJO",
+      "short_name": "ATK Dragonfly F1 PRO MAX JOJO",
+      "vid_pids": [
+        [
+          13652,
+          62726
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395"
+      ],
+      "cid_mids": [
+        "2,52"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_dragonfly_f1s",
+      "brand": "VGN / Dragonfly",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Dragonfly F1S",
+      "short_name": "ATK Dragonfly F1S",
+      "vid_pids": [
+        [
+          13652,
+          62730
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395"
+      ],
+      "cid_mids": [
+        "2,19"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_waizowl_atk_duckbill_elite",
+      "brand": "ATK",
+      "provider": "WAIZOWL",
+      "driver_id": "atk_waizowl",
+      "display_name": "ATK Duckbill ELITE",
+      "short_name": "ATK Duckbill ELITE",
+      "vid_pids": [
+        [
+          14139,
+          4738
+        ]
+      ],
+      "usage_page": 65282,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_duckbill_extreme",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Duckbill EXTREME",
+      "short_name": "ATK Duckbill EXTREME",
+      "vid_pids": [
+        [
+          14139,
+          4656
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,25"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_duckbill_ultra",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Duckbill Ultra",
+      "short_name": "ATK Duckbill Ultra",
+      "vid_pids": [
+        [
+          14139,
+          4518
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,2"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_f1_extreme",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK F1 EXTREME",
+      "short_name": "ATK F1 EXTREME",
+      "vid_pids": [
+        [
+          14139,
+          4165
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,50"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_f1_extreme_2_0",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK F1 EXTREME 2.0",
+      "short_name": "ATK F1 EXTREME 2.0",
+      "vid_pids": [
+        [
+          14139,
+          4579
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,7"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_f1_leviatan",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK F1 LEVIATAN",
+      "short_name": "ATK F1 LEVIATAN",
+      "vid_pids": [
+        [
+          14139,
+          4187
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,56"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_f1_leviatan_2_0",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK F1 LEVIATAN 2.0",
+      "short_name": "ATK F1 LEVIATAN 2.0",
+      "vid_pids": [
+        [
+          14139,
+          4592
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,13"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_evision_atk_f1_nearlink",
+      "brand": "ATK",
+      "provider": "EVISION",
+      "driver_id": "atk_evision",
+      "display_name": "ATK F1 Nearlink",
+      "short_name": "ATK F1 Nearlink",
+      "vid_pids": [
+        [
+          14139,
+          4438
+        ]
+      ],
+      "usage_page": 65458,
+      "usage": 1,
+      "max_dpi": 30000,
+      "sensors": [],
+      "cid_mids": [],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_atk_f1_pro",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK F1 PRO",
+      "short_name": "ATK F1 PRO",
+      "vid_pids": [
+        [
+          14139,
+          4116
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 36000,
+      "sensors": [
+        "PAW3950"
+      ],
+      "cid_mids": [
+        "2,36"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_f1_pro_max",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK F1 PRO MAX",
+      "short_name": "ATK F1 PRO MAX",
+      "vid_pids": [
+        [
+          14139,
+          4117
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 36000,
+      "sensors": [
+        "PAW3950"
+      ],
+      "cid_mids": [
+        "2,37"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_f1_ultimate",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK F1 Ultimate",
+      "short_name": "ATK F1 Ultimate",
+      "vid_pids": [
+        [
+          14139,
+          4142
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,42"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_f1_ultimate_2_0",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK F1 Ultimate 2.0",
+      "short_name": "ATK F1 Ultimate 2.0",
+      "vid_pids": [
+        [
+          14139,
+          4580
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,8"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_f1_ultimate_2_0_2",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK F1 Ultimate 2.0 +",
+      "short_name": "ATK F1 Ultimate 2.0 +",
+      "vid_pids": [
+        [
+          14139,
+          4764
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,59"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_f1_ultra",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK F1 Ultra",
+      "short_name": "ATK F1 Ultra",
+      "vid_pids": [
+        [
+          14139,
+          4156
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,45"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_f1_ultra_max_2_0",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK F1 Ultra Max 2.0",
+      "short_name": "ATK F1 Ultra Max 2.0",
+      "vid_pids": [
+        [
+          14139,
+          4589
+        ],
+        [
+          14139,
+          4718
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3395Ultra",
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,12",
+        "1,33"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_f1_v3_extreme",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK F1 V3 EXTREME +",
+      "short_name": "ATK F1 V3 EXTREME +",
+      "vid_pids": [
+        [
+          14139,
+          4763
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,58"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_f1_v3_leviatan",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK F1 V3 LEVIATAN +",
+      "short_name": "ATK F1 V3 LEVIATAN +",
+      "vid_pids": [
+        [
+          14139,
+          4765
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,60"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_f1_v3_pikachu_edition",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK F1 V3 PIKACHU Edition",
+      "short_name": "ATK F1 V3 PIKACHU Edition",
+      "vid_pids": [
+        [
+          14139,
+          4906
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,90"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_f1_v3_ultimate",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK F1 V3 ULTIMATE (BITMOUSE)",
+      "short_name": "ATK F1 V3 ULTIMATE",
+      "vid_pids": [
+        [
+          14139,
+          4932
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,27"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_f1_v3_ultimate",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK F1 V3 ULTIMATE (COMPX)",
+      "short_name": "ATK F1 V3 ULTIMATE",
+      "vid_pids": [
+        [
+          14139,
+          4858
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,85"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_f1_v3_ultimate_2",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK F1 V3 ULTIMATE +",
+      "short_name": "ATK F1 V3 ULTIMATE +",
+      "vid_pids": [
+        [
+          14139,
+          4775
+        ],
+        [
+          14139,
+          4776
+        ],
+        [
+          14139,
+          4777
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,62",
+        "1,63",
+        "1,64"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_f1_v3_ultimate_2",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK F1 V3 ULTIMATE+",
+      "short_name": "ATK F1 V3 ULTIMATE+",
+      "vid_pids": [
+        [
+          14139,
+          4868
+        ],
+        [
+          14139,
+          4872
+        ],
+        [
+          14139,
+          4933
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,17",
+        "1,18",
+        "1,28"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_f1_v3_ultra_max",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK F1 V3 ULTRA MAX",
+      "short_name": "ATK F1 V3 ULTRA MAX",
+      "vid_pids": [
+        [
+          14139,
+          4871
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,19"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_fierce_x",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK FIERCE X",
+      "short_name": "ATK FIERCE X",
+      "vid_pids": [
+        [
+          14139,
+          4144
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,44"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_flux_9",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK Flux 9",
+      "short_name": "ATK Flux 9",
+      "vid_pids": [
+        [
+          14139,
+          4978
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,35"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_flux_9_ex",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK Flux 9 EX",
+      "short_name": "ATK Flux 9 EX",
+      "vid_pids": [
+        [
+          14139,
+          4999
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,42"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_ghost_extreme",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Ghost EXTREME",
+      "short_name": "ATK Ghost EXTREME",
+      "vid_pids": [
+        [
+          14139,
+          4621
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,23"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_ghost_extreme_2",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Ghost EXTREME +",
+      "short_name": "ATK Ghost EXTREME +",
+      "vid_pids": [
+        [
+          14139,
+          4746
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,48"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_ghost_ultimate",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK Ghost Ultimate (BITMOUSE)",
+      "short_name": "ATK Ghost Ultimate",
+      "vid_pids": [
+        [
+          14139,
+          4666
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,3"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_ghost_ultimate",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Ghost Ultimate (COMPX)",
+      "short_name": "ATK Ghost Ultimate",
+      "vid_pids": [
+        [
+          14139,
+          4622
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,24"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_ghost_ultimate_2",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Ghost Ultimate +",
+      "short_name": "ATK Ghost Ultimate +",
+      "vid_pids": [
+        [
+          14139,
+          4747
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,49"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_phantom_extreme",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK PHANTOM EXTREME",
+      "short_name": "ATK PHANTOM EXTREME",
+      "vid_pids": [
+        [
+          14139,
+          4710
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,30"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_phantom_ultimate",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK PHANTOM ULTIMATE (BITMOUSE)",
+      "short_name": "ATK PHANTOM ULTIMATE",
+      "vid_pids": [
+        [
+          14139,
+          4814
+        ],
+        [
+          14139,
+          4882
+        ],
+        [
+          14139,
+          4990
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,10",
+        "1,21",
+        "1,36"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_phantom_ultimate",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK PHANTOM ULTIMATE (COMPX)",
+      "short_name": "ATK PHANTOM ULTIMATE",
+      "vid_pids": [
+        [
+          14139,
+          4758
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,55"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_u2",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK U2",
+      "short_name": "ATK U2",
+      "vid_pids": [
+        [
+          14139,
+          4522
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,109"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_u2_mini",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK U2 MINI",
+      "short_name": "ATK U2 MINI",
+      "vid_pids": [
+        [
+          14139,
+          4230
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 36000,
+      "sensors": [
+        "PAW3950"
+      ],
+      "cid_mids": [
+        "2,64"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_u2_mini_2_0",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK U2 Mini 2.0",
+      "short_name": "ATK U2 Mini 2.0",
+      "vid_pids": [
+        [
+          14139,
+          4598
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,17"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_u2_mini_2_0_2",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK U2 Mini 2.0 +",
+      "short_name": "ATK U2 Mini 2.0 +",
+      "vid_pids": [
+        [
+          14139,
+          4749
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,51"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_u2_nk",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK U2 NK",
+      "short_name": "ATK U2 NK",
+      "vid_pids": [
+        [
+          14139,
+          4366
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,79"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_atk_u2_plus_nk",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK U2 Plus NK (BITMOUSE)",
+      "short_name": "ATK U2 Plus NK",
+      "vid_pids": [
+        [
+          14139,
+          4835
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,25"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_atk_u2_plus_nk",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK U2 Plus NK (COMPX)",
+      "short_name": "ATK U2 Plus NK",
+      "vid_pids": [
+        [
+          14139,
+          4365
+        ],
+        [
+          14139,
+          4716
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3395",
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,124",
+        "2,78"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_holtek_atk_u2_pro",
+      "brand": "ATK",
+      "provider": "HOLTEK",
+      "driver_id": "atk_holtek",
+      "display_name": "ATK U2 Pro",
+      "short_name": "ATK U2 Pro",
+      "vid_pids": [
+        [
+          14139,
+          4332
+        ]
+      ],
+      "usage_page": 65296,
+      "usage": 1,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395Ultra"
+      ],
+      "cid_mids": [
+        "2,1"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_u2_pro_max",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK U2 Pro Max",
+      "short_name": "ATK U2 Pro Max",
+      "vid_pids": [
+        [
+          14139,
+          4440
+        ],
+        [
+          14139,
+          4717
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3395Ultra",
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,100",
+        "2,128"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_u2_se_nk",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK U2 SE NK",
+      "short_name": "ATK U2 SE NK",
+      "vid_pids": [
+        [
+          14139,
+          4425
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 15000,
+      "sensors": [
+        "PAW3311"
+      ],
+      "cid_mids": [
+        "2,92"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_atk_u2_ultimate",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK U2 Ultimate",
+      "short_name": "ATK U2 Ultimate",
+      "vid_pids": [
+        [
+          14139,
+          4231
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,65"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_u2_ultimate_2_0",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK U2 Ultimate 2.0",
+      "short_name": "ATK U2 Ultimate 2.0",
+      "vid_pids": [
+        [
+          14139,
+          4597
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,16"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_u2_ultimate_2_0_2",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK U2 Ultimate 2.0 +",
+      "short_name": "ATK U2 Ultimate 2.0 +",
+      "vid_pids": [
+        [
+          14139,
+          4748
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,50"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_u2_ultra",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK U2 Ultra",
+      "short_name": "ATK U2 Ultra",
+      "vid_pids": [
+        [
+          14139,
+          4268
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 36000,
+      "sensors": [
+        "PAW3950"
+      ],
+      "cid_mids": [
+        "2,66"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_u2_ultra_max_2_0",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK U2 Ultra Max 2.0",
+      "short_name": "ATK U2 Ultra Max 2.0",
+      "vid_pids": [
+        [
+          14139,
+          4599
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395Ultra"
+      ],
+      "cid_mids": [
+        "1,18"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_holtek_atk_x1",
+      "brand": "ATK",
+      "provider": "HOLTEK",
+      "driver_id": "atk_holtek",
+      "display_name": "ATK X1",
+      "short_name": "ATK X1",
+      "vid_pids": [
+        [
+          14139,
+          4312
+        ]
+      ],
+      "usage_page": 65296,
+      "usage": 1,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395"
+      ],
+      "cid_mids": [
+        "1,1"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_x1_air",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 Air +",
+      "short_name": "ATK X1 Air +",
+      "vid_pids": [
+        [
+          14139,
+          4732
+        ],
+        [
+          14139,
+          4770
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,42",
+        "1,61"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_x1_air",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK X1 Air+",
+      "short_name": "ATK X1 Air+",
+      "vid_pids": [
+        [
+          14139,
+          4844
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,14"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_x1_extreme",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 EXTREME",
+      "short_name": "ATK X1 EXTREME",
+      "vid_pids": [
+        [
+          14139,
+          4329
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,70"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_x1_extreme_2_0",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 EXTREME 2.0",
+      "short_name": "ATK X1 EXTREME 2.0",
+      "vid_pids": [
+        [
+          14139,
+          4581
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,9"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_x1_extreme_2_0_2",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 EXTREME 2.0 +",
+      "short_name": "ATK X1 EXTREME 2.0 +",
+      "vid_pids": [
+        [
+          14139,
+          4741
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,45"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_x1_extreme_gt",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 EXTREME GT",
+      "short_name": "ATK X1 EXTREME GT",
+      "vid_pids": [
+        [
+          14139,
+          4619
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,22"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_x1_lite",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 Lite",
+      "short_name": "ATK X1 Lite",
+      "vid_pids": [
+        [
+          14139,
+          4414
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395"
+      ],
+      "cid_mids": [
+        "2,89"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_x1_mag",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 MAG",
+      "short_name": "ATK X1 MAG",
+      "vid_pids": [
+        [
+          14139,
+          4929
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "2,135"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_evision_atk_x1_nearlink_8k",
+      "brand": "ATK",
+      "provider": "EVISION",
+      "driver_id": "atk_evision",
+      "display_name": "ATK X1 Nearlink 8k",
+      "short_name": "ATK X1 Nearlink 8k",
+      "vid_pids": [
+        [
+          14139,
+          4235
+        ]
+      ],
+      "usage_page": 65458,
+      "usage": 1,
+      "max_dpi": 30000,
+      "sensors": [],
+      "cid_mids": [],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_atk_x1_pro",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 PRO",
+      "short_name": "ATK X1 PRO",
+      "vid_pids": [
+        [
+          14139,
+          4118
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 36000,
+      "sensors": [
+        "PAW3950"
+      ],
+      "cid_mids": [
+        "2,38"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_x1_pro_max",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 PRO MAX",
+      "short_name": "ATK X1 PRO MAX",
+      "vid_pids": [
+        [
+          14139,
+          4119
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 36000,
+      "sensors": [
+        "PAW3950"
+      ],
+      "cid_mids": [
+        "2,39"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_x1_s_nk",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 S NK",
+      "short_name": "ATK X1 S NK",
+      "vid_pids": [
+        [
+          14139,
+          4358
+        ],
+        [
+          14139,
+          4890
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3395",
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,132",
+        "2,76"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_atk_x1_se_nearlink",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK X1 SE Nearlink",
+      "short_name": "ATK X1 SE Nearlink",
+      "vid_pids": [
+        [
+          14139,
+          4761
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,16"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_atk_x1_se_nk",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK X1 SE NK (BITMOUSE)",
+      "short_name": "ATK X1 SE NK",
+      "vid_pids": [
+        [
+          14139,
+          4878
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 26000,
+      "sensors": [
+        "CORE26K"
+      ],
+      "cid_mids": [
+        "2,33"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_atk_x1_se_nk",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 SE NK (COMPX)",
+      "short_name": "ATK X1 SE NK",
+      "vid_pids": [
+        [
+          14139,
+          4359
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,77"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_atk_x1_ultimate",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 Ultimate",
+      "short_name": "ATK X1 Ultimate",
+      "vid_pids": [
+        [
+          14139,
+          4157
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,46"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_x1_ultimate_2_0",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 Ultimate 2.0",
+      "short_name": "ATK X1 Ultimate 2.0",
+      "vid_pids": [
+        [
+          14139,
+          4583
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,10"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_x1_ultimate_2_0_2",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 Ultimate 2.0 +",
+      "short_name": "ATK X1 Ultimate 2.0 +",
+      "vid_pids": [
+        [
+          14139,
+          4742
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,46"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_x1_ultimate_2_0_silent",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 Ultimate 2.0 Silent",
+      "short_name": "ATK X1 Ultimate 2.0 Silent",
+      "vid_pids": [
+        [
+          14139,
+          4788
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,76"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_x1_ultimate_2_0",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK X1 ULTIMATE 2.0+",
+      "short_name": "ATK X1 ULTIMATE 2.0+",
+      "vid_pids": [
+        [
+          14139,
+          4825
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,12"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_x1_ultra",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 Ultra",
+      "short_name": "ATK X1 Ultra",
+      "vid_pids": [
+        [
+          14139,
+          4143
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,43"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_x1_ultra_max_2_0",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1 Ultra Max 2.0",
+      "short_name": "ATK X1 Ultra Max 2.0",
+      "vid_pids": [
+        [
+          14139,
+          4588
+        ],
+        [
+          14139,
+          4724
+        ],
+        [
+          14139,
+          4863
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3395Ultra",
+        "PAW3950DM",
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,11",
+        "1,32",
+        "1,87"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_x1_ultra_max_2_0_tri_mode",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK X1 Ultra Max 2.0 + Tri-Mode",
+      "short_name": "ATK X1 Ultra Max 2.0 + Tri-Mode",
+      "vid_pids": [
+        [
+          14139,
+          4830
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,13"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_x1_v3_se_nk",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK X1 V3 SE NK",
+      "short_name": "ATK X1 V3 SE NK",
+      "vid_pids": [
+        [
+          14139,
+          4982
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 26000,
+      "sensors": [
+        "CORE26K"
+      ],
+      "cid_mids": [
+        "2,50"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_atk_x1e",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK X1E",
+      "short_name": "ATK X1E",
+      "vid_pids": [
+        [
+          14139,
+          4415
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,90"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_y9_nk",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Y9 NK",
+      "short_name": "ATK Y9 NK",
+      "vid_pids": [
+        [
+          14139,
+          4444
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,97"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_atk_y9_plus_nk",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Y9 Plus NK",
+      "short_name": "ATK Y9 Plus NK",
+      "vid_pids": [
+        [
+          14139,
+          4443
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395"
+      ],
+      "cid_mids": [
+        "2,96"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_atk_y9_pro_max",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Y9 PRO MAX",
+      "short_name": "ATK Y9 PRO MAX",
+      "vid_pids": [
+        [
+          14139,
+          4349
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 36000,
+      "sensors": [
+        "PAW3950"
+      ],
+      "cid_mids": [
+        "2,108"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_y9_se_nk",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Y9 SE NK",
+      "short_name": "ATK Y9 SE NK",
+      "vid_pids": [
+        [
+          14139,
+          4445
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 15000,
+      "sensors": [
+        "PAW3311"
+      ],
+      "cid_mids": [
+        "2,98"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_atk_y9_ultimate",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Y9 Ultimate",
+      "short_name": "ATK Y9 Ultimate",
+      "vid_pids": [
+        [
+          14139,
+          4559
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,5"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_y9_ultimate_2",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Y9 Ultimate +",
+      "short_name": "ATK Y9 Ultimate +",
+      "vid_pids": [
+        [
+          14139,
+          4783
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,66"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_z1_pro",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Z1 PRO",
+      "short_name": "ATK Z1 PRO",
+      "vid_pids": [
+        [
+          14139,
+          4120
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 36000,
+      "sensors": [
+        "PAW3950"
+      ],
+      "cid_mids": [
+        "2,40"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_z1_pro_max",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Z1 PRO MAX",
+      "short_name": "ATK Z1 PRO MAX",
+      "vid_pids": [
+        [
+          14139,
+          4121
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 36000,
+      "sensors": [
+        "PAW3950"
+      ],
+      "cid_mids": [
+        "2,41"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_z1_ultimate_2_0",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Z1 Ultimate 2.0",
+      "short_name": "ATK Z1 Ultimate 2.0",
+      "vid_pids": [
+        [
+          14139,
+          4609
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,19"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_z1_ultimate_2_0_2",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Z1 Ultimate 2.0 +",
+      "short_name": "ATK Z1 Ultimate 2.0 +",
+      "vid_pids": [
+        [
+          14139,
+          4784
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,67"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_z1_ultra",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK Z1 Ultra",
+      "short_name": "ATK Z1 Ultra",
+      "vid_pids": [
+        [
+          14139,
+          4170
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,53"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_zero",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK ZERO (BITMOUSE)",
+      "short_name": "ATK ZERO",
+      "vid_pids": [
+        [
+          14139,
+          4436
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,1"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_zero",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK ZERO (COMPX)",
+      "short_name": "ATK ZERO",
+      "vid_pids": [
+        [
+          14139,
+          4686
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,26"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_zero_2",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK ZERO +",
+      "short_name": "ATK ZERO +",
+      "vid_pids": [
+        [
+          14139,
+          4766
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,8",
+        "8,1"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_atk_zero_gengar_edition",
+      "brand": "ATK",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "ATK ZERO + GENGAR EDITION",
+      "short_name": "ATK ZERO + GENGAR EDITION",
+      "vid_pids": [
+        [
+          14139,
+          4913
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,24"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_zero_ex",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK ZERO EX",
+      "short_name": "ATK ZERO EX",
+      "vid_pids": [
+        [
+          14139,
+          4556
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "1,4"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_atk_zero_ex_2",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "ATK ZERO EX +",
+      "short_name": "ATK ZERO EX +",
+      "vid_pids": [
+        [
+          14139,
+          4745
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 50000,
+      "sensors": [
+        "PAW3955MASTER"
+      ],
+      "cid_mids": [
+        "1,47"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_dragonfly_f1_v2_nk",
+      "brand": "VGN / Dragonfly",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "DRAGONFLY F1 V2 NK",
+      "short_name": "DRAGONFLY F1 V2 NK",
+      "vid_pids": [
+        [
+          14139,
+          4427
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,94"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_dragonfly_f1_v2_plus_nk",
+      "brand": "VGN / Dragonfly",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "DRAGONFLY F1 V2 Plus NK",
+      "short_name": "DRAGONFLY F1 V2 Plus NK",
+      "vid_pids": [
+        [
+          14139,
+          4426
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395"
+      ],
+      "cid_mids": [
+        "2,93"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_dragonfly_f1_v2_pro_max",
+      "brand": "VGN / Dragonfly",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "DRAGONFLY F1 V2 PRO MAX",
+      "short_name": "DRAGONFLY F1 V2 PRO MAX",
+      "vid_pids": [
+        [
+          14139,
+          4523
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395Ultra"
+      ],
+      "cid_mids": [
+        "2,110"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_dragonfly_f1_v2_se_nk",
+      "brand": "VGN / Dragonfly",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "DRAGONFLY F1 V2 SE NK",
+      "short_name": "DRAGONFLY F1 V2 SE NK",
+      "vid_pids": [
+        [
+          14139,
+          4428
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 15000,
+      "sensors": [
+        "PAW3311"
+      ],
+      "cid_mids": [
+        "2,95"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_flow_7",
+      "brand": "ATK",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "Flow 7",
+      "short_name": "Flow 7",
+      "vid_pids": [
+        [
+          14139,
+          4823
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,131"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_mad_r",
+      "brand": "MAD R",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "MAD R",
+      "short_name": "MAD R",
+      "vid_pids": [
+        [
+          14139,
+          4159
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395"
+      ],
+      "cid_mids": [
+        "2,49"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_mad_r_2",
+      "brand": "MAD R",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "MAD R +",
+      "short_name": "MAD R +",
+      "vid_pids": [
+        [
+          14139,
+          4171
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395"
+      ],
+      "cid_mids": [
+        "2,54"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_mad_r_major",
+      "brand": "MAD R",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "MAD R MAJOR",
+      "short_name": "MAD R MAJOR",
+      "vid_pids": [
+        [
+          14139,
+          4158
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 36000,
+      "sensors": [
+        "PAW3950"
+      ],
+      "cid_mids": [
+        "2,47"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_mad_r_major_2",
+      "brand": "MAD R",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "MAD R MAJOR+",
+      "short_name": "MAD R MAJOR+",
+      "vid_pids": [
+        [
+          14139,
+          4172
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 36000,
+      "sensors": [
+        "PAW3950"
+      ],
+      "cid_mids": [
+        "2,55"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_mad_r_3",
+      "brand": "MAD R",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "MAD R+",
+      "short_name": "MAD R+",
+      "vid_pids": [
+        [
+          14139,
+          4907
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,133"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_vxe_r1",
+      "brand": "VXE",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "VXE R1",
+      "short_name": "VXE R1",
+      "vid_pids": [
+        [
+          13652,
+          62863
+        ],
+        [
+          14139,
+          4721
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3395",
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,11",
+        "2,12",
+        "2,127"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_vxe_r1_nk",
+      "brand": "VXE",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "VXE R1 NK (BITMOUSE)",
+      "short_name": "VXE R1 NK",
+      "vid_pids": [
+        [
+          14139,
+          4684
+        ],
+        [
+          14139,
+          4881
+        ],
+        [
+          14139,
+          4956
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 26000,
+      "sensors": [
+        "CORE26K",
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,28",
+        "2,43",
+        "2,8"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_vxe_r1_nk",
+      "brand": "VXE",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "VXE R1 NK (COMPX)",
+      "short_name": "VXE R1 NK",
+      "vid_pids": [
+        [
+          14139,
+          4197
+        ],
+        [
+          14139,
+          4295
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,57",
+        "2,67"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_vxe_r1_pro",
+      "brand": "VXE",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "VXE R1 PRO",
+      "short_name": "VXE R1 PRO",
+      "vid_pids": [
+        [
+          13652,
+          62860
+        ],
+        [
+          14139,
+          4722
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3395",
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,125",
+        "2,7",
+        "2,8"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_vxe_r1_pro_max",
+      "brand": "VXE",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "VXE R1 PRO MAX",
+      "short_name": "VXE R1 PRO MAX",
+      "vid_pids": [
+        [
+          13652,
+          62860
+        ],
+        [
+          14139,
+          4723
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3395",
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,126",
+        "2,27",
+        "2,28",
+        "2,34"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_vxe_r1_pro_max_2_0_nk",
+      "brand": "VXE",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "VXE R1 PRO MAX 2.0 NK",
+      "short_name": "VXE R1 PRO MAX 2.0 NK",
+      "vid_pids": [
+        [
+          14139,
+          4762
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 42000,
+      "sensors": [
+        "PAW3950Ultra"
+      ],
+      "cid_mids": [
+        "2,17"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_vxe_r1_s_nk",
+      "brand": "VXE",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "VXE R1 S NK (BITMOUSE)",
+      "short_name": "VXE R1 S NK",
+      "vid_pids": [
+        [
+          14139,
+          4685
+        ],
+        [
+          14139,
+          4880
+        ],
+        [
+          14139,
+          4955
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 16000,
+      "sensors": [
+        "PAW3311",
+        "PAW3315"
+      ],
+      "cid_mids": [
+        "2,31",
+        "2,44",
+        "2,9"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_vxe_r1_s_nk",
+      "brand": "VXE",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "VXE R1 S NK (COMPX)",
+      "short_name": "VXE R1 S NK",
+      "vid_pids": [
+        [
+          14139,
+          4639
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 15000,
+      "sensors": [
+        "PAW3311"
+      ],
+      "cid_mids": [
+        "2,117"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_vxe_r1_se",
+      "brand": "VXE",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "VXE R1 SE+",
+      "short_name": "VXE R1 SE+",
+      "vid_pids": [
+        [
+          14139,
+          4828
+        ],
+        [
+          14139,
+          4968
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 26000,
+      "sensors": [
+        "CORE26K"
+      ],
+      "cid_mids": [
+        "2,22",
+        "2,42"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_vxe_r1_ultra",
+      "brand": "VXE",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "VXE R1 Ultra (COMPX)",
+      "short_name": "VXE R1 Ultra",
+      "vid_pids": [
+        [
+          14139,
+          4601
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395Ultra"
+      ],
+      "cid_mids": [
+        "1,20"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_vxe_r1_ultra_2",
+      "brand": "VXE",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "VXE R1 UlTRA (COMPX)",
+      "short_name": "VXE R1 UlTRA",
+      "vid_pids": [
+        [
+          14139,
+          4562
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395"
+      ],
+      "cid_mids": [
+        "2,114"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_vxe_r1s",
+      "brand": "VXE",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "VXE R1S+",
+      "short_name": "VXE R1S+",
+      "vid_pids": [
+        [
+          14139,
+          4228
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 15000,
+      "sensors": [
+        "PAW3311"
+      ],
+      "cid_mids": [
+        "2,63"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_vxe_r1se",
+      "brand": "VXE",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "VXE R1SE",
+      "short_name": "VXE R1SE",
+      "vid_pids": [
+        [
+          13652,
+          62863
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,29",
+        "2,30"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_vxe_r1se_2",
+      "brand": "VXE",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "VXE R1SE+",
+      "short_name": "VXE R1SE+",
+      "vid_pids": [
+        [
+          13652,
+          62863
+        ],
+        [
+          14139,
+          4952
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 26000,
+      "sensors": [
+        "CORE26K",
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,116",
+        "2,136",
+        "2,31",
+        "2,32"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_vxe_r1se_silent",
+      "brand": "VXE",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "VXE R1SE+ Silent",
+      "short_name": "VXE R1SE+ Silent",
+      "vid_pids": [
+        [
+          14139,
+          4799
+        ],
+        [
+          14139,
+          4953
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 26000,
+      "sensors": [
+        "CORE26K",
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,130",
+        "2,137"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_bitmouse_vxe_r2_se_nk",
+      "brand": "VXE",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "VXE R2 SE NK",
+      "short_name": "VXE R2 SE NK",
+      "vid_pids": [
+        [
+          14139,
+          4785
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 16000,
+      "sensors": [
+        "PAW3315"
+      ],
+      "cid_mids": [
+        "2,19"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_vxe_v3_nk",
+      "brand": "VXE",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "VXE V3 NK (BITMOUSE)",
+      "short_name": "VXE V3 NK",
+      "vid_pids": [
+        [
+          14139,
+          4627
+        ],
+        [
+          14139,
+          4818
+        ],
+        [
+          14139,
+          4957
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 16000,
+      "sensors": [
+        "PAW3311",
+        "PAW3315"
+      ],
+      "cid_mids": [
+        "2,21",
+        "2,45",
+        "2,5"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_vxe_v3_nk",
+      "brand": "VXE",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "VXE V3 NK (COMPX)",
+      "short_name": "VXE V3 NK",
+      "vid_pids": [
+        [
+          14139,
+          4327
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 15000,
+      "sensors": [
+        "PAW3311"
+      ],
+      "cid_mids": [
+        "2,72"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_vxe_v3_plus",
+      "brand": "VXE",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "VXE V3 Plus",
+      "short_name": "VXE V3 Plus",
+      "vid_pids": [
+        [
+          14139,
+          4629
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 30000,
+      "sensors": [
+        "PAW3395Ultra"
+      ],
+      "cid_mids": [
+        "2,7"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_vxe_v3_pro_max",
+      "brand": "VXE",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "VXE V3 PRO Max",
+      "short_name": "VXE V3 PRO Max",
+      "vid_pids": [
+        [
+          14139,
+          4731
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 26000,
+      "sensors": [
+        "CORE26K"
+      ],
+      "cid_mids": [
+        "2,15"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_vxe_v3_pro_nk",
+      "brand": "VXE",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "VXE V3 PRO NK (BITMOUSE)",
+      "short_name": "VXE V3 PRO NK",
+      "vid_pids": [
+        [
+          14139,
+          4628
+        ],
+        [
+          14139,
+          4870
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 26000,
+      "sensors": [
+        "CORE26K",
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,30",
+        "2,6"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_vxe_v3_pro_nk_2",
+      "brand": "VXE",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "VXE V3 Pro NK (BITMOUSE)",
+      "short_name": "VXE V3 Pro NK",
+      "vid_pids": [
+        [
+          14139,
+          4958
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 26000,
+      "sensors": [
+        "CORE26K"
+      ],
+      "cid_mids": [
+        "2,46"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_vxe_v3_pro_nk",
+      "brand": "VXE",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "VXE V3 PRO NK (COMPX)",
+      "short_name": "VXE V3 PRO NK",
+      "vid_pids": [
+        [
+          14139,
+          4328
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,73"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_vxe_v3_pro_silent_nk",
+      "brand": "VXE",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "VXE V3 Pro Silent NK",
+      "short_name": "VXE V3 Pro Silent NK",
+      "vid_pids": [
+        [
+          14139,
+          4967
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 26000,
+      "sensors": [
+        "CORE26K"
+      ],
+      "cid_mids": [
+        "2,49"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_vxe_v3_pro_tact_nk",
+      "brand": "VXE",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "VXE V3 Pro Tact NK",
+      "short_name": "VXE V3 Pro Tact NK",
+      "vid_pids": [
+        [
+          14139,
+          4996
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 26000,
+      "sensors": [
+        "CORE26K"
+      ],
+      "cid_mids": [
+        "2,52"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_vxe_v3_silent_nk",
+      "brand": "VXE",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "VXE V3 Silent NK",
+      "short_name": "VXE V3 Silent NK",
+      "vid_pids": [
+        [
+          14139,
+          4966
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 16000,
+      "sensors": [
+        "PAW3315"
+      ],
+      "cid_mids": [
+        "2,48"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_bitmouse_vxe_v3_tact_nk",
+      "brand": "VXE",
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "display_name": "VXE V3 Tact NK",
+      "short_name": "VXE V3 Tact NK",
+      "vid_pids": [
+        [
+          14139,
+          4995
+        ]
+      ],
+      "usage_page": 65285,
+      "usage": 1,
+      "max_dpi": 16000,
+      "sensors": [
+        "PAW3315"
+      ],
+      "cid_mids": [
+        "2,51"
+      ],
+      "is_nearlink": true
+    },
+    {
+      "model_id": "atk_compx_vxe_x3",
+      "brand": "VXE",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "VXE X3",
+      "short_name": "VXE X3",
+      "vid_pids": [
+        [
+          14139,
+          4680
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 16000,
+      "sensors": [
+        "PAW3315"
+      ],
+      "cid_mids": [
+        "2,121"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_vxe_x3_pro",
+      "brand": "VXE",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "VXE X3 Pro",
+      "short_name": "VXE X3 Pro",
+      "vid_pids": [
+        [
+          14139,
+          4681
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,122"
+      ],
+      "is_nearlink": false
+    },
+    {
+      "model_id": "atk_compx_vxe_x3_turbo",
+      "brand": "VXE",
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "display_name": "VXE X3 Turbo",
+      "short_name": "VXE X3 Turbo",
+      "vid_pids": [
+        [
+          14139,
+          4682
+        ]
+      ],
+      "usage_page": 65284,
+      "usage": 2,
+      "max_dpi": 18000,
+      "sensors": [
+        "PAW3395SE"
+      ],
+      "cid_mids": [
+        "2,123"
+      ],
+      "is_nearlink": false
+    }
+  ],
+  "dongles": [
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Mouse 1K Dongle",
+      "vid": 13652,
+      "pid": 62723,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Mouse 4K Dongle",
+      "vid": 13652,
+      "pid": 62725,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Mouse 1K Dongle",
+      "vid": 13652,
+      "pid": 62731,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Mouse 1K Dongle",
+      "vid": 13652,
+      "pid": 62858,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Mouse 4K Dongle",
+      "vid": 13652,
+      "pid": 62861,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Mouse 1K Dongle",
+      "vid": 13652,
+      "pid": 62862,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "MAD 1K Dongle",
+      "vid": 14139,
+      "pid": 4173,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "VXE Mouse 1K Dongle",
+      "vid": 13652,
+      "pid": 64274,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse 1k dongle",
+      "vid": 14139,
+      "pid": 4229,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "R1 NK",
+      "vid": 14139,
+      "pid": 4199,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": true
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "R1 NK",
+      "vid": 14139,
+      "pid": 4200,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": true
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "R1 NK",
+      "vid": 14139,
+      "pid": 4201,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": true
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "R1 NK",
+      "vid": 14139,
+      "pid": 4202,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": true
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "NK Mouse Dongle",
+      "vid": 14139,
+      "pid": 4297,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": true
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "R1 NK",
+      "vid": 14139,
+      "pid": 4298,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": true
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "R1 NK",
+      "vid": 14139,
+      "pid": 4299,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": true
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "R1 NK",
+      "vid": 14139,
+      "pid": 4300,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": true
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "ATK Mouse 1K Dongle",
+      "vid": 14139,
+      "pid": 4122,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "ATK Mouse 8K Dongle",
+      "vid": 14139,
+      "pid": 4123,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse -8K NANO dongle",
+      "vid": 14139,
+      "pid": 4378,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse -8K NANO dongle",
+      "vid": 14139,
+      "pid": 4379,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "ATK Mouse 8K Dongle",
+      "vid": 14139,
+      "pid": 4519,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse 4k dongle",
+      "vid": 14139,
+      "pid": 4521,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "MAD 8K Dongle",
+      "vid": 14139,
+      "pid": 4160,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "ATK 8K Dongle Light Version",
+      "vid": 14139,
+      "pid": 4145,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "ATK 8K Dongle Light Version",
+      "vid": 14139,
+      "pid": 4441,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse 8k dongle",
+      "vid": 14139,
+      "pid": 4446,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse -8K TypeC dongle",
+      "vid": 14139,
+      "pid": 4552,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse-8K NANO dongle",
+      "vid": 14139,
+      "pid": 4558,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse -8K TypeC dongle",
+      "vid": 14139,
+      "pid": 4557,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse 8k dongle-H",
+      "vid": 14139,
+      "pid": 4568,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse 8k dongle-L",
+      "vid": 14139,
+      "pid": 4569,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse 8k dongle-L",
+      "vid": 14139,
+      "pid": 4728,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse 8k NANO dongle-L",
+      "vid": 14139,
+      "pid": 4606,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse 8k NANO dongle-L",
+      "vid": 14139,
+      "pid": 4730,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse 8k NANO dongle-L",
+      "vid": 14139,
+      "pid": 4605,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse 8k NANO dongle-L",
+      "vid": 14139,
+      "pid": 4729,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse -8K TOWER dongle",
+      "vid": 14139,
+      "pid": 4596,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse -1K TOWER dongle",
+      "vid": 14139,
+      "pid": 4678,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse 8k dongle-H",
+      "vid": 14139,
+      "pid": 4812,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Flow 7",
+      "vid": 14139,
+      "pid": 4531,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse 8k NANO dongle-M",
+      "vid": 14139,
+      "pid": 4841,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "Wireless mouse 8k dongle-M",
+      "vid": 14139,
+      "pid": 4867,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "ATK Wireless Charging dongle",
+      "vid": 14139,
+      "pid": 4826,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "COMPX",
+      "driver_id": "atk_compx",
+      "name": "ATK Wireless Charging-S dongle",
+      "vid": 14139,
+      "pid": 4930,
+      "usage_page": 65284,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k dongle-L1",
+      "vid": 14139,
+      "pid": 4437,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "NK mouse 8K NANO dongle",
+      "vid": 14139,
+      "pid": 4572,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": true
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "NK mouse NANO dongle",
+      "vid": 14139,
+      "pid": 4630,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": true
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k dongle-L0",
+      "vid": 14139,
+      "pid": 4687,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k dongle-M1",
+      "vid": 14139,
+      "pid": 4752,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k NANO dongle-M1",
+      "vid": 14139,
+      "pid": 4753,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse -8K TOWER dongle",
+      "vid": 14139,
+      "pid": 4817,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": true
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k NANO dongle-M1",
+      "vid": 14139,
+      "pid": 4813,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k NANO dongle-M1",
+      "vid": 14139,
+      "pid": 4885,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k NANO dongle-L",
+      "vid": 14139,
+      "pid": 4783,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k dongle-M1",
+      "vid": 14139,
+      "pid": 4853,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k dongle-G",
+      "vid": 14139,
+      "pid": 4842,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k dongle-G",
+      "vid": 14139,
+      "pid": 4914,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k dongle-O",
+      "vid": 14139,
+      "pid": 4866,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k dongle-O",
+      "vid": 14139,
+      "pid": 4981,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k NANO dongle-A1",
+      "vid": 14139,
+      "pid": 4926,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "NK mouse NANO dongle",
+      "vid": 14139,
+      "pid": 4927,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": true
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k dongle-M2",
+      "vid": 14139,
+      "pid": 4934,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k NANO dongle-M1",
+      "vid": 14139,
+      "pid": 4935,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k NANO dongle-M1",
+      "vid": 14139,
+      "pid": 4936,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "BITMOUSE",
+      "driver_id": "atk_bitmouse",
+      "name": "Wireless mouse 8k dongle",
+      "vid": 14139,
+      "pid": 4939,
+      "usage_page": 65285,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "HOLTEK",
+      "driver_id": "atk_holtek",
+      "name": "ATK Mouse 1K Dongle",
+      "vid": 14139,
+      "pid": 4336,
+      "usage_page": 65296,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "HOLTEK",
+      "driver_id": "atk_holtek",
+      "name": "ATK 8K Nano Dongle",
+      "vid": 14139,
+      "pid": 4472,
+      "usage_page": 65296,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "HOLTEK",
+      "driver_id": "atk_holtek",
+      "name": "ATK Mouse 8K Dongle",
+      "vid": 14139,
+      "pid": 4337,
+      "usage_page": 65296,
+      "usage": 1,
+      "is_nearlink": false
+    },
+    {
+      "provider": "HECHI",
+      "driver_id": "atk_hechi",
+      "name": "Mouse 1K Dongle",
+      "vid": 14139,
+      "pid": 4424,
+      "usage_page": 65440,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "HECHI",
+      "driver_id": "atk_hechi",
+      "name": "Mouse 8K Dongle",
+      "vid": 14139,
+      "pid": 4502,
+      "usage_page": 65440,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "WAIZOWL",
+      "driver_id": "atk_waizowl",
+      "name": "Wireless mouse 8k dongle-U",
+      "vid": 14139,
+      "pid": 4739,
+      "usage_page": 65282,
+      "usage": 2,
+      "is_nearlink": false
+    },
+    {
+      "provider": "EVISION",
+      "driver_id": "atk_evision",
+      "name": "ATK 8k Dongle Nearlink Version",
+      "vid": 14139,
+      "pid": 4236,
+      "usage_page": 65458,
+      "usage": 1,
+      "is_nearlink": true
+    },
+    {
+      "provider": "EVISION",
+      "driver_id": "atk_evision",
+      "name": "ATK 8k Dongle Nearlink Version",
+      "vid": 14139,
+      "pid": 4473,
+      "usage_page": 65458,
+      "usage": 1,
+      "is_nearlink": true
+    }
+  ],
+  "blocked_bootloader_vid_pids": [
+    [
+      8137,
+      33
+    ],
+    [
+      13652,
+      62206
+    ],
+    [
+      13652,
+      62207
+    ],
+    [
+      13652,
+      62464
+    ],
+    [
+      13652,
+      62465
+    ],
+    [
+      13652,
+      62466
+    ],
+    [
+      13652,
+      62467
+    ],
+    [
+      13652,
+      62468
+    ],
+    [
+      13652,
+      62469
+    ],
+    [
+      13652,
+      62470
+    ],
+    [
+      13652,
+      62472
+    ],
+    [
+      13652,
+      62474
+    ],
+    [
+      13652,
+      62476
+    ],
+    [
+      13652,
+      62477
+    ],
+    [
+      13652,
+      62478
+    ],
+    [
+      13652,
+      62479
+    ],
+    [
+      13652,
+      62480
+    ],
+    [
+      14139,
+      8529
+    ],
+    [
+      14139,
+      8530
+    ],
+    [
+      14139,
+      8542
+    ]
+  ],
+  "blocked_non_mouse_peripherals": [
+    {
+      "vid": 14139,
+      "pid": 12304,
+      "name": "ATK Prism Monitor 27"
+    },
+    {
+      "vid": 14139,
+      "pid": 12328,
+      "name": "ATK Prism Monitor Pro 27"
+    },
+    {
+      "vid": 14139,
+      "pid": 12357,
+      "name": "ATK Prism Monitor Ultra 32"
+    },
+    {
+      "vid": 14139,
+      "pid": 12386,
+      "name": "ATK Prism Monitor ULTIMATE 32"
+    },
+    {
+      "vid": 14139,
+      "pid": 12672,
+      "name": "ATK Horizon Monitor 34"
+    },
+    {
+      "vid": 14139,
+      "pid": 12696,
+      "name": "ATK Horizon Monitor Pro 34"
+    },
+    {
+      "vid": 14139,
+      "pid": 12720,
+      "name": "ATK Horizon Monitor Ultra 34"
+    },
+    {
+      "vid": 14139,
+      "pid": 12928,
+      "name": "ATK Nova Monitor 27"
+    },
+    {
+      "vid": 14139,
+      "pid": 12952,
+      "name": "ATK Nova Monitor Pro 32"
+    },
+    {
+      "vid": 14139,
+      "pid": 12976,
+      "name": "ATK Nova Monitor ULTIMATE 32"
+    },
+    {
+      "vid": 14139,
+      "pid": 16400,
+      "name": "ATK Slate Tablet 11"
+    },
+    {
+      "vid": 14139,
+      "pid": 16424,
+      "name": "ATK Slate Tablet Pro 11"
+    },
+    {
+      "vid": 14139,
+      "pid": 16453,
+      "name": "ATK Slate Tablet Air 11"
+    },
+    {
+      "vid": 14139,
+      "pid": 16482,
+      "name": "ATK Slate Tablet Ultra 13"
+    },
+    {
+      "vid": 14139,
+      "pid": 16768,
+      "name": "ATK Vertex Tablet 12.9"
+    },
+    {
+      "vid": 14139,
+      "pid": 16792,
+      "name": "ATK Vertex Tablet Pro 12.9"
+    },
+    {
+      "vid": 14139,
+      "pid": 16816,
+      "name": "ATK Vertex Tablet Pro Max 13"
+    },
+    {
+      "vid": 14139,
+      "pid": 16840,
+      "name": "ATK Vertex Tablet ULTIMATE 14"
+    },
+    {
+      "vid": 14139,
+      "pid": 20496,
+      "name": "ATK Blade Handheld"
+    },
+    {
+      "vid": 14139,
+      "pid": 20520,
+      "name": "ATK Blade Handheld Pro"
+    },
+    {
+      "vid": 14139,
+      "pid": 20549,
+      "name": "ATK Blade Handheld Ultra"
+    },
+    {
+      "vid": 14139,
+      "pid": 20578,
+      "name": "ATK Blade Handheld ULTIMATE"
+    },
+    {
+      "vid": 14139,
+      "pid": 20864,
+      "name": "ATK Titan Handheld Pro"
+    },
+    {
+      "vid": 14139,
+      "pid": 20888,
+      "name": "ATK Titan Handheld Pro Max"
+    },
+    {
+      "vid": 14139,
+      "pid": 20912,
+      "name": "ATK Titan Handheld ULTIMATE"
+    },
+    {
+      "vid": 14139,
+      "pid": 24592,
+      "name": "ATK Insight Glasses"
+    },
+    {
+      "vid": 14139,
+      "pid": 24616,
+      "name": "ATK Insight Glasses Pro"
+    },
+    {
+      "vid": 14139,
+      "pid": 24645,
+      "name": "ATK Insight Glasses Ultra"
+    },
+    {
+      "vid": 14139,
+      "pid": 24674,
+      "name": "ATK Insight Glasses ULTIMATE"
+    },
+    {
+      "vid": 14139,
+      "pid": 24960,
+      "name": "ATK Muse Glasses Pro"
+    },
+    {
+      "vid": 14139,
+      "pid": 24984,
+      "name": "ATK Muse Glasses Pro Max"
+    },
+    {
+      "vid": 14139,
+      "pid": 25008,
+      "name": "ATK Muse Glasses ULTIMATE"
+    },
+    {
+      "vid": 14139,
+      "pid": 28688,
+      "name": "ATK Harmony Speaker"
+    },
+    {
+      "vid": 14139,
+      "pid": 28712,
+      "name": "ATK Harmony Speaker Pro"
+    },
+    {
+      "vid": 14139,
+      "pid": 28741,
+      "name": "ATK Harmony Speaker Ultra"
+    },
+    {
+      "vid": 14139,
+      "pid": 29056,
+      "name": "ATK Cadence Speaker Pro"
+    },
+    {
+      "vid": 14139,
+      "pid": 29080,
+      "name": "ATK Cadence Speaker Pro Max"
+    },
+    {
+      "vid": 14139,
+      "pid": 29104,
+      "name": "ATK Cadence Speaker ULTIMATE"
+    },
+    {
+      "vid": 14139,
+      "pid": 32784,
+      "name": "ATK Focus Webcam 1080P"
+    },
+    {
+      "vid": 14139,
+      "pid": 32808,
+      "name": "ATK Focus Webcam Pro 2K"
+    },
+    {
+      "vid": 14139,
+      "pid": 32837,
+      "name": "ATK Focus Webcam Ultra 4K"
+    },
+    {
+      "vid": 14139,
+      "pid": 33152,
+      "name": "ATK Capture Webcam Pro 2K"
+    },
+    {
+      "vid": 14139,
+      "pid": 33176,
+      "name": "ATK Capture Webcam Pro Max 4K"
+    },
+    {
+      "vid": 14139,
+      "pid": 33200,
+      "name": "ATK Capture Webcam ULTIMATE 4K"
+    },
+    {
+      "vid": 14139,
+      "pid": 36880,
+      "name": "ATK Nexus Dock"
+    },
+    {
+      "vid": 14139,
+      "pid": 36904,
+      "name": "ATK Nexus Dock Pro"
+    },
+    {
+      "vid": 14139,
+      "pid": 36933,
+      "name": "ATK Nexus Dock Ultra"
+    },
+    {
+      "vid": 14139,
+      "pid": 37248,
+      "name": "ATK Port Dock Pro"
+    },
+    {
+      "vid": 14139,
+      "pid": 37272,
+      "name": "ATK Port Dock Pro Max"
+    },
+    {
+      "vid": 14139,
+      "pid": 37296,
+      "name": "ATK Port Dock ULTIMATE"
+    },
+    {
+      "vid": 14139,
+      "pid": 40976,
+      "name": "ATK Vocal Microphone"
+    },
+    {
+      "vid": 14139,
+      "pid": 41,
+      "name": "ATK Vocal Microphone Pro"
+    },
+    {
+      "vid": 14139,
+      "pid": 41029,
+      "name": "ATK Vocal Microphone Ultra"
+    },
+    {
+      "vid": 14139,
+      "pid": 41344,
+      "name": "ATK Stage Microphone Pro"
+    },
+    {
+      "vid": 14139,
+      "pid": 41368,
+      "name": "ATK Stage Microphone Pro Max"
+    },
+    {
+      "vid": 14139,
+      "pid": 41392,
+      "name": "ATK Stage Microphone ULTIMATE"
+    }
+  ]
+}

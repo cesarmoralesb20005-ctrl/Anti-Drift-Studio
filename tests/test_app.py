@@ -6,6 +6,7 @@ import math
 import os
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -1096,6 +1097,32 @@ class ClipsSubsystemTests(unittest.TestCase):
         )
         self.assertEqual(
             detect_controller_family("Sony Interactive Entertainment DualShock 4", "054c:09cc"),
+            "playstation",
+        )
+        # GameSir Nova 2 Lite / compatible Xbox-layout pads in DS4 mode spoof 054c:09cc
+        # with Foxconn/receiver OUI (00:01:6c:*), while real Sony DS4 keeps Sony OUI.
+        self.assertEqual(
+            detect_controller_family(
+                "Sony Computer Entertainment Wireless Controller",
+                "054c:09cc",
+                "00:01:6c:ee:95:de",
+            ),
+            "xbox",
+        )
+        self.assertEqual(
+            detect_controller_family(
+                "Sony Computer Entertainment Wireless Controller",
+                "054c:09cc",
+                "054c:09cc|uniq:00:01:6c:ee:95:de",
+            ),
+            "xbox",
+        )
+        self.assertEqual(
+            detect_controller_family(
+                "Sony Computer Entertainment Wireless Controller",
+                "054c:09cc",
+                "a4:53:85:11:22:33",
+            ),
             "playstation",
         )
         self.assertEqual(
@@ -2518,11 +2545,16 @@ class GameSirExtraButtonsTests(unittest.TestCase):
                 generate_pipewire_mic_conf,
             )
             from antidrift.audio.mic_config import (
+                MIC_EQ_FREQS,
                 MIC_PRESETS,
+                MIC_VOCAL_EQ_PRESETS,
                 MicConsoleConfig,
                 apply_preset_to_config,
                 compute_mic_dsp_params,
+                compute_mic_eq_curve_db,
+                compute_mic_eq_headroom_db,
                 load_mic_config,
+                macro_to_eq_bands,
                 save_mic_config,
             )
 
@@ -2532,6 +2564,7 @@ class GameSirExtraButtonsTests(unittest.TestCase):
                 mic_gain_pct=250,   # clamps to 200
                 treble_db=15.0,     # clamps to 12.0
                 bass_db=-18.0,      # clamps to -12.0
+                eq_bands=macro_to_eq_bands(-12.0, 0.0, 12.0),
                 echo_pct=40,
                 record_pct=120,
                 monitor_pct=35,
@@ -2541,6 +2574,9 @@ class GameSirExtraButtonsTests(unittest.TestCase):
             self.assertEqual(cfg.mic_gain_pct, 200)
             self.assertEqual(cfg.treble_db, 12.0)
             self.assertEqual(cfg.bass_db, -12.0)
+            self.assertEqual(len(cfg.eq_bands), len(MIC_EQ_FREQS))
+            self.assertLess(compute_mic_eq_headroom_db(cfg.eq_bands, True, False), 0.0)
+            self.assertEqual(compute_mic_eq_headroom_db(cfg.eq_bands, True, True), 0.0)
 
             save_mic_config(cfg, cfg_path)
             loaded = load_mic_config(cfg_path)
@@ -2554,8 +2590,41 @@ class GameSirExtraButtonsTests(unittest.TestCase):
             self.assertEqual(dsp_nr["speex_bypass"], 1.0)
             self.assertEqual(dsp_nr["gate_bypass"], 0.0)
             self.assertGreater(dsp_nr["output_mult"], 1.5)
+            self.assertGreater(dsp_nr["pre_gain_mult"], 1.0)
+            self.assertLess(dsp_nr["eq_trim_mult"], 1.0)
             self.assertGreater(dsp_nr["echo_wet"], 0.0)
             self.assertGreater(dsp_nr["monitor_mult"], 0.0)
+
+            # Manual HPF & EQ Bypass checks
+            loaded.eq_hpf_hz = 110
+            loaded.eq_bypass = True
+            dsp_byp = compute_mic_dsp_params(loaded)
+            self.assertEqual(dsp_byp["hp_freq"], 110.0)
+            self.assertEqual(dsp_byp["eq_bands"], [0.0] * len(MIC_EQ_FREQS))
+            self.assertEqual(dsp_byp["eq_trim_mult"], 1.0)
+            loaded.eq_hpf_hz = 0
+            loaded.eq_bypass = False
+
+            # Curve evaluation reflects high-pass attenuation at 30 Hz and presence boost at 2.8 kHz
+            curve = compute_mic_eq_curve_db(
+                [0.0, 0.0, -4.0, 0.0, 6.0, 0.0, 0.0],
+                hpf_hz=100.0,
+                auto_headroom=False,
+                freqs_hz=[30.0, 350.0, 2800.0],
+            )
+            self.assertLess(curve[0], -15.0)
+            self.assertLess(curve[1], -3.0)
+            self.assertGreater(curve[2], 5.0)
+
+            # Legacy 3-band JSON without eq_bands migrates cleanly
+            legacy_path = Path(td) / "legacy_mic.json"
+            legacy_path.write_text(
+                '{"enabled":true,"voice_mode":"Personalizado","bass_db":-2.0,"mid_db":-4.0,"treble_db":6.0}',
+                encoding="utf-8",
+            )
+            migrated = load_mic_config(legacy_path)
+            self.assertGreater(migrated.eq_bands[6], 4.0)
+            self.assertLess(migrated.eq_bands[3], -2.0)
 
             loaded.nr_mode = "speex"
             loaded.speex_level_db = -35
@@ -2593,11 +2662,17 @@ class GameSirExtraButtonsTests(unittest.TestCase):
             self.assertIn("mic_rnnoise", conf_nr)
             self.assertIn("mic_speex", conf_nr)
             self.assertIn("mic_obs_gate", conf_nr)
-            self.assertIn("mic_bass", conf_nr)
-            self.assertIn('"Freq" = 240.0', conf_nr)
-            self.assertIn("mic_treble", conf_nr)
+            self.assertIn("mic_pre", conf_nr)
+            self.assertIn("mic_eq_trim", conf_nr)
+            self.assertIn("mic_eq_0", conf_nr)
+            self.assertIn('"Freq" = 2800.0', conf_nr)
+            self.assertIn("mic_eq_6", conf_nr)
+            self.assertIn("mic_echo_dly", conf_nr)
+            self.assertIn("mic_echo_mix", conf_nr)
             if "mic_comp" in conf_nr:
-                self.assertLess(conf_nr.index("mic_comp"), conf_nr.index("mic_bass"))
+                self.assertLess(conf_nr.index("mic_comp"), conf_nr.index("mic_eq_trim"))
+                self.assertLess(conf_nr.index("mic_eq_trim"), conf_nr.index("mic_eq_0"))
+                self.assertLess(conf_nr.index("mic_eq_6"), conf_nr.index("mic_echo_in"))
             self.assertIn("antidrift_mic_monitor_out", conf_nr)
 
             loaded.noise_reduction = False
@@ -2682,10 +2757,32 @@ class GameSirExtraButtonsTests(unittest.TestCase):
                 mic_ui._mode_buttons["Karaoke"].click()
                 self.assertEqual(mic_ui._config.voice_mode, "Karaoke")
                 self.assertEqual(mic_ui._knob_echo.value(), 52)
+                self.assertEqual(
+                    mic_ui._config.eq_bands,
+                    MIC_PRESETS["Karaoke"]["eq_bands"],
+                )
 
-                # Test rotary knob adjustment & double-click reset
+                # Test 7-band Vocal EQ preset & slider -> macro knob sync
+                mic_ui._vocal_eq_preset_btns["Discord Nítido"].click()
+                self.assertEqual(
+                    mic_ui._config.eq_bands,
+                    MIC_VOCAL_EQ_PRESETS["Discord Nítido"]["bands"],
+                )
+                self.assertEqual(
+                    mic_ui._config.eq_hpf_hz,
+                    MIC_VOCAL_EQ_PRESETS["Discord Nítido"]["hpf_hz"],
+                )
+                mic_ui._eq_band_sliders[4].setValue(12)  # +6.0 dB at 2.8 kHz presence
+                self.assertAlmostEqual(mic_ui._config.eq_bands[4], 6.0, places=1)
+                mic_ui._eq_bypass_btn.click()
+                self.assertTrue(mic_ui._config.eq_bypass)
+                mic_ui._eq_bypass_btn.click()
+                self.assertFalse(mic_ui._config.eq_bypass)
+
+                # Test rotary knob adjustment & double-click reset (updates 7-band EQ too)
                 mic_ui._knob_bass.setValue(65)  # +6.5 dB
                 self.assertAlmostEqual(mic_ui._config.bass_db, 6.5, places=1)
+                self.assertAlmostEqual(mic_ui._config.eq_bands[1], 6.5, places=1)
                 dbl = QMouseEvent(
                     QEvent.Type.MouseButtonDblClick,
                     QPointF(20.0, 20.0),
@@ -3072,7 +3169,22 @@ class GameSirExtraButtonsTests(unittest.TestCase):
                 self.assertEqual(win._ctrl_view_stack.currentWidget(), win._controller_widget)
                 self.assertFalse(win._view_3d_btn.isChecked())
                 self.assertEqual(load_profile_store().controller_view_mode, "2d")
+
+                # Persist manual 3D model preference across MainWindow restarts
+                win._apply_controller_view_mode("3d", persist=True)
+                win._set_preview_family("xbox")
+                self.assertEqual(load_profile_store().controller_family_override, "xbox")
                 win.close()
+
+                win2 = MainWindow(start_reader=False, enable_tray=False)
+                self.assertEqual(win2._family_override, "xbox")
+                self.assertEqual(win2._family_btn.text(), "Xbox ▾")
+                self.assertEqual(win2._profile_store.controller_view_mode, "3d")
+                self.assertIsNotNone(win2._controller_3d_widget)
+                self.assertEqual(win2._controller_3d_widget.active_family(), "xbox")
+                self.assertIsNotNone(win2._gunsmith_stage)
+                self.assertEqual(win2._gunsmith_stage._family_btn.text(), "Xbox ▾")
+                win2.close()
             finally:
                 if old_xdg is None:
                     os.environ.pop("XDG_CONFIG_HOME", None)
@@ -3322,6 +3434,674 @@ class B7rlOverlayTests(unittest.TestCase):
                 win.render(img)
                 win.close()
                 app.processEvents()
+            finally:
+                if old_xdg is None:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = old_xdg
+
+
+class BigPictureTests(unittest.TestCase):
+    def test_game_discovery_filtering_and_prefs_roundtrip(self) -> None:
+        from antidrift.bigpicture.game_library import (
+            BigPicturePrefs,
+            discover_games,
+            load_big_picture_prefs,
+            save_big_picture_prefs,
+            suggest_profile_for_game,
+        )
+        from antidrift.profiles import default_profiles
+
+        profiles = default_profiles()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            steam_root = root / "steam"
+            (steam_root / "steamapps").mkdir(parents=True)
+            (steam_root / "steamapps" / "appmanifest_322170.acf").write_text(
+                '"AppState"\n{\n\t"appid"\t\t"322170"\n\t"name"\t\t"Geometry Dash"\n\t"installdir"\t\t"Geometry Dash"\n\t"LastPlayed"\t\t"1700000100"\n}\n',
+                encoding="utf-8",
+            )
+            # Runtime / Proton tools must be excluded
+            (steam_root / "steamapps" / "appmanifest_1070560.acf").write_text(
+                '"AppState"\n{\n\t"appid"\t\t"1070560"\n\t"name"\t\t"Steam Linux Runtime 1.0 (scout)"\n}\n',
+                encoding="utf-8",
+            )
+
+            heroic_root = root / "heroic"
+            (heroic_root / "legendaryConfig" / "legendary").mkdir(parents=True)
+            (heroic_root / "legendaryConfig" / "legendary" / "installed.json").write_text(
+                '{"Sugar": {"app_name": "Sugar", "title": "Rocket League", "executable": "RocketLeague.exe", "install_path": "/games/RL", "is_dlc": false}}',
+                encoding="utf-8",
+            )
+
+            desktop_dir = root / "apps"
+            desktop_dir.mkdir()
+            (desktop_dir / "forza_custom.desktop").write_text(
+                "[Desktop Entry]\nName=Forza Horizon\nExec=/opt/forza.sh\nCategories=Game;\n",
+                encoding="utf-8",
+            )
+            (desktop_dir / "non_game.desktop").write_text(
+                "[Desktop Entry]\nName=Text Editor\nExec=kate\nCategories=Utility;\n",
+                encoding="utf-8",
+            )
+
+            prefs = BigPicturePrefs(
+                favorites=["heroic:legendary:Sugar"],
+                game_mangohud={"heroic:legendary:Sugar": True},
+                glass_mode="transparent",
+            )
+            prefs_file = root / "games.json"
+            save_big_picture_prefs(prefs, prefs_file)
+            loaded = load_big_picture_prefs(prefs_file)
+            self.assertEqual(loaded.glass_mode, "transparent")
+            self.assertEqual(loaded.favorites, ["heroic:legendary:Sugar"])
+
+            games = discover_games(
+                profiles=profiles,
+                prefs=loaded,
+                steam_roots=[steam_root],
+                heroic_roots=[heroic_root],
+                desktop_dirs=[desktop_dir],
+            )
+            titles = [g.title for g in games]
+            self.assertIn("Geometry Dash", titles)
+            self.assertIn("Rocket League", titles)
+            self.assertIn("Forza Horizon", titles)
+            self.assertNotIn("Steam Linux Runtime 1.0 (scout)", titles)
+            self.assertNotIn("Text Editor", titles)
+
+            # Favorite sorted first + suggested profiles
+            self.assertEqual(games[0].title, "Rocket League")
+            self.assertTrue(games[0].favorite)
+            self.assertTrue(games[0].mangohud)
+            self.assertEqual(games[0].profile_id, "rocket_league")
+            self.assertEqual(
+                suggest_profile_for_game("Geometry Dash", "", profiles),
+                "geometry_dash",
+            )
+            self.assertEqual(
+                suggest_profile_for_game("Overwatch", "", profiles),
+                "fps_shooters",
+            )
+
+    def test_big_picture_button_trigger_and_no_guide_auto_open(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old_xdg = os.environ.get("XDG_CONFIG_HOME")
+            os.environ["XDG_CONFIG_HOME"] = str(Path(tmp) / "xdg")
+            try:
+                app = _get_app()
+                win = MainWindow(start_reader=False, enable_tray=False)
+                self.assertTrue(hasattr(win, "_big_picture_btn"))
+                self.assertIn("Big Picture", win._big_picture_btn.text())
+
+                # Pressing Xbox GUIDE button while Big Picture is closed MUST NOT open it
+                guide_state = ControllerState(
+                    mode="virtual",
+                    physical_name="Xbox Wireless Controller",
+                    buttons={"GUIDE": True},
+                )
+                win._on_controller_state(guide_state)
+                app.processEvents()
+                self.assertIsNone(win._big_picture_win)
+
+                # Clicking the Big Picture button opens the Liquid Glass Big Picture UI
+                with mock.patch("antidrift.bigpicture.window.discover_games", return_value=[]):
+                    win._big_picture_btn.click()
+                    app.processEvents()
+                    self.assertIsNotNone(win._big_picture_win)
+                    bp = win._big_picture_win
+                    self.assertTrue(bp.isVisible())
+
+                    # Switch through all 5 tabs & toggle Control Center drawer
+                    for idx in range(5):
+                        bp._tabs.set_current_index(idx, animate=False)
+                        app.processEvents()
+                        self.assertEqual(bp._stack.currentIndex(), idx)
+
+                    bp.toggle_control_center(force=True)
+                    app.processEvents()
+                    self.assertTrue(bp._drawer_open)
+                    bp.toggle_control_center(force=False)
+                    app.processEvents()
+
+                    bp.resize(1280, 720)
+                    bp._tabs.set_current_index(0, animate=False)
+                    app.processEvents()
+                    img = QImage(QSize(1280, 720), QImage.Format_ARGB32)
+                    bp.render(img)
+
+                    bp.close_big_picture()
+                    app.processEvents()
+                    self.assertFalse(bp.isVisible())
+
+                win.close()
+                app.processEvents()
+            finally:
+                if old_xdg is None:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = old_xdg
+
+
+class AttackSharkX8SETests(unittest.TestCase):
+    """Tests for Attack Shark X8 SE (1d57:fa60) HID protocol and Mouse Studio UI."""
+
+    def test_real_hardware_reports_decode_and_roundtrip(self) -> None:
+        from antidrift.mouse.x8se import (
+            X8SEMouseConfig,
+            decode_report_04_dpi,
+            decode_report_05_misc,
+            decode_report_06_polling_hz,
+            decode_report_08_buttons,
+            encode_report_04_dpi,
+            encode_report_05_misc,
+            encode_report_06_polling_hz,
+            encode_report_08_buttons,
+        )
+
+        # Exact hex captures read from live /dev/hidraw4 (Attack Shark X8 SE 1d57:fa60)
+        raw_r06 = bytes.fromhex("06 09 01 01 fe 00 00 00 00")
+        raw_r05 = bytes.fromhex("05 0f 01 00 03 a8 00 ff 00 01 04 01 af 00 00")
+        raw_r04 = bytes.fromhex(
+            "04 38 01 00 01 3f 00 20 12 25 38 4b bc c7 00 00 "
+            "00 00 00 00 00 00 00 00 02 ff 00 00 00 ff 00 00 "
+            "00 ff ff ff 00 00 ff ff ff 00 ff ff 40 00 ff ff ff 02 0f d4 00 00 00 00"
+        )
+        raw_r08 = bytes.fromhex(
+            "08 3b 01 02 00 00 03 00 00 04 00 00 0d 00 00 05 00 00 06 00 00 3c 00 00 "
+            "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 "
+            "0a 00 00 09 00 00 00 70"
+        )
+
+        cfg = decode_report_04_dpi(raw_r04)
+        cfg = decode_report_05_misc(raw_r05, cfg)
+        cfg.polling_rate_hz = decode_report_06_polling_hz(raw_r06)
+        cfg.buttons = decode_report_08_buttons(raw_r08)
+
+        self.assertEqual(cfg.polling_rate_hz, 1000)
+        self.assertEqual(cfg.dpi_stages[:6], [800, 1600, 2400, 3200, 8000, 25000])
+        self.assertEqual(cfg.dpi_enabled, [True, True, True, True, True, True, False, False])
+        self.assertEqual(cfg.active_dpi_stage, 2)
+        self.assertFalse(cfg.angle_snap)
+        self.assertTrue(cfg.ripple_control)
+        self.assertEqual(cfg.debounce_ms, 8)
+        self.assertEqual(cfg.sleep_minutes, 10)
+        self.assertEqual(cfg.light_mode, 0)
+        self.assertEqual(cfg.light_color, (0, 255, 0))
+        self.assertEqual(len(cfg.buttons), 18)
+        self.assertEqual(cfg.buttons[6], (0x3C, 0, 0))
+        self.assertEqual(cfg.buttons[16], (0x0A, 0, 0))
+        self.assertEqual(cfg.buttons[17], (0x09, 0, 0))
+
+        # Re-encoding produces valid checksummed reports matching hardware byte-for-byte
+        self.assertEqual(encode_report_06_polling_hz(cfg.polling_rate_hz), raw_r06)
+        self.assertEqual(encode_report_05_misc(cfg), raw_r05)
+        self.assertEqual(encode_report_08_buttons(cfg.buttons), raw_r08)
+        re_04 = encode_report_04_dpi(cfg)
+        self.assertEqual(len(re_04), 56)
+        cfg2 = decode_report_04_dpi(re_04)
+        self.assertEqual(cfg2.dpi_stages[:6], [800, 1600, 2400, 3200, 8000, 25000])
+
+        # Stale / mismatched report ID or bad checksum is rejected cleanly
+        with self.assertRaises(ValueError):
+            decode_report_04_dpi(bytes([0xA0] + [0] * 55))
+        bad_05 = bytearray(raw_r05)
+        bad_05[12] ^= 0xFF
+        with self.assertRaises(ValueError):
+            decode_report_05_misc(bytes(bad_05))
+
+    def test_dpi_conversion_and_input_events_and_config_io(self) -> None:
+        from antidrift.mouse.x8se import (
+            X8SEMouseConfig,
+            dpi_from_raw,
+            dpi_to_raw,
+            load_x8se_config,
+            parse_input_event,
+            save_x8se_config,
+        )
+
+        for target_dpi in (50, 400, 800, 1600, 2400, 3200, 6400, 8000, 10000, 12000, 16000, 25000):
+            rb, hb, gt = dpi_to_raw(target_dpi)
+            decoded = dpi_from_raw(rb, hb, gt)
+            self.assertAlmostEqual(decoded, target_dpi, delta=250)
+
+        ev3 = parse_input_event(bytes.fromhex("03 02 50 00 06"))
+        self.assertIsNotNone(ev3)
+        self.assertEqual(ev3.kind, "battery")
+        self.assertEqual(ev3.value, 80)
+        self.assertEqual(ev3.ack_report_id, 0x06)
+
+        ev7 = parse_input_event(bytes.fromhex("07 10 04"))
+        self.assertIsNotNone(ev7)
+        self.assertEqual(ev7.kind, "dpi_stage")
+        self.assertEqual(ev7.value, 4)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "x8se.json"
+            cfg = X8SEMouseConfig(polling_rate_hz=500, debounce_ms=4, sleep_minutes=15, angle_snap=True)
+            cfg.dpi_stages[0] = 1200
+            save_x8se_config(cfg, cfg_path)
+            loaded = load_x8se_config(cfg_path)
+            self.assertEqual(loaded.polling_rate_hz, 500)
+            self.assertEqual(loaded.debounce_ms, 4)
+            self.assertEqual(loaded.sleep_minutes, 15)
+            self.assertTrue(loaded.angle_snap)
+            self.assertEqual(loaded.dpi_stages[0], 1200)
+
+    def test_sysfs_discovery_prefers_feature_interface(self) -> None:
+        from antidrift.mouse.x8se import find_x8se_hidraw_devices
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Non-feature interface (hidraw2)
+            h2 = root / "hidraw2" / "device"
+            h2.mkdir(parents=True)
+            (h2 / "uevent").write_text("HID_ID=0003:00001D57:0000FA60\nHID_NAME=X8SE\n", encoding="utf-8")
+            (h2 / "report_descriptor").write_bytes(b"\x05\x01\x09\x06\xa1\x01\xc0")
+
+            # Vendor Feature interface (hidraw4, advertises Feature 0xB1 and Report ID 0xA0/0x04)
+            h4 = root / "hidraw4" / "device"
+            h4.mkdir(parents=True)
+            (h4 / "uevent").write_text("HID_ID=0003:00001D57:0000FA60\nHID_NAME=X8SE\n", encoding="utf-8")
+            (h4 / "report_descriptor").write_bytes(b"\x06\x00\xff\x85\x04\xb1\x02\x85\xa0\xb1\x02")
+
+            devs = find_x8se_hidraw_devices(sysfs_root=root)
+            self.assertEqual(len(devs), 2)
+            self.assertEqual(devs[0].hidraw_path, "/dev/hidraw4")
+            self.assertTrue(devs[0].is_feature_interface)
+
+    def test_mouse_tab_integrated_in_main_window(self) -> None:
+        from PySide6.QtWidgets import QApplication
+        from antidrift.main_window import MainWindow
+        from antidrift.mouse.registry import MouseCompatibilityScan, UnsupportedMouseDevice
+
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            old_xdg = os.environ.get("XDG_CONFIG_HOME")
+            os.environ["XDG_CONFIG_HOME"] = tmp
+            fake_scan = MouseCompatibilityScan(
+                compatible=[],
+                unsupported_mice=[
+                    UnsupportedMouseDevice(
+                        hidraw_path="/dev/hidraw7",
+                        vendor_id=0x046D,
+                        product_id=0xC08B,
+                        name="Logitech G502 Mock",
+                    )
+                ],
+            )
+            try:
+                with (
+                    mock.patch("antidrift.mouse.mouse_tab.find_x8se_hidraw_devices", return_value=[]),
+                    mock.patch("antidrift.mouse.mouse_tab.scan_mouse_compatibility", return_value=fake_scan),
+                ):
+                    win = MainWindow(start_reader=False, enable_tray=False)
+                    titles = [win._main_tabs.tabText(i) for i in range(win._main_tabs.count())]
+                    self.assertIn("Mouse Studio 2D", titles)
+                    self.assertTrue(hasattr(win, "_mouse_tab"))
+
+                    win._main_tabs.setCurrentIndex(win._mouse_tab_idx)
+                    app.processEvents()
+                    self.assertEqual(win._main_tabs.currentIndex(), win._mouse_tab_idx)
+
+                    # Default landing view is 2D Gunsmith vector stage, and with no compatible mouse
+                    # the compatibility model selector appears while hardware I/O stays locked.
+                    self.assertEqual(win._mouse_tab._view_stack.currentIndex(), 0)
+                    self.assertIsNotNone(win._mouse_tab._gunsmith)
+                    self.assertIsNotNone(win._mouse_tab._mouse_2d)
+                    self.assertFalse(win._mouse_tab._gunsmith._compat_card.isHidden())
+                    self.assertFalse(win._mouse_tab._btn_apply.isEnabled())
+                    self.assertFalse(win._mouse_tab._btn_read.isEnabled())
+                    self.assertFalse(win._mouse_tab._btn_bat.isEnabled())
+                    self.assertFalse(win._mouse_tab._can_control_hardware())
+
+                    # Switching to classic list panel and back to 2D Gunsmith works smoothly
+                    win._mouse_tab._set_view_mode("2d")
+                    self.assertEqual(win._mouse_tab._view_stack.currentIndex(), 1)
+                    win._mouse_tab._set_view_mode("gunsmith")
+                    self.assertEqual(win._mouse_tab._view_stack.currentIndex(), 0)
+
+                    # Exercising all 2D vector views & slot focus works without QML/3D overhead
+                    for preset in ("studio", "top", "side", "bottom", "front"):
+                        win._mouse_tab._mouse_2d.set_view_preset(preset)
+                        win._mouse_tab._mouse_2d.repaint()
+                    win._mouse_tab._gunsmith.select_slot("power_led")
+                    self.assertEqual(win._mouse_tab._gunsmith._selected_slot, "power_led")
+                    self.assertFalse(win._mouse_tab._gunsmith._inspector_card.isHidden())
+
+                    # Exercise polling button, debounce slider (4..50 ms), DPI spinbox
+                    win._mouse_tab._rate_btns[500].click()
+                    self.assertEqual(win._mouse_tab._cfg.polling_rate_hz, 500)
+                    win._mouse_tab._deb_slider.setValue(2)
+                    self.assertEqual(win._mouse_tab._cfg.debounce_ms, 4)
+                    win._mouse_tab._deb_slider.setValue(25)
+                    self.assertEqual(win._mouse_tab._cfg.debounce_ms, 50)
+                    win._mouse_tab._dpi_spins[0].setValue(1600)
+                    self.assertEqual(win._mouse_tab._cfg.dpi_stages[0], 1600)
+
+                    # Button combos are indexed by hardware slot (including slot 5 Forward & slot 4 Back)
+                    self.assertEqual(set(win._mouse_tab._btn_combos.keys()), {0, 1, 2, 3, 4, 5})
+                    with mock.patch("antidrift.mouse.mouse_tab.QMessageBox.warning") as warn_mock:
+                        idx_right = win._mouse_tab._btn_combos[0].findData("right_click")
+                        self.assertGreaterEqual(idx_right, 0)
+                        win._mouse_tab._btn_combos[0].setCurrentIndex(idx_right)
+                        warn_mock.assert_called_once()
+                        self.assertEqual(win._mouse_tab._cfg.buttons[0], (0x02, 0x00, 0x00))
+
+                    win.close()
+                    app.processEvents()
+            finally:
+                if old_xdg is None:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = old_xdg
+
+    def test_x8se_button_codes_debounce_bounds_and_safety_guards(self) -> None:
+        from antidrift.mouse.x8se import (
+            DEFAULT_BUTTON_SLOTS_18,
+            MOUSE_BUTTON_SLOTS,
+            X8SEClient,
+            X8SEDeviceInfo,
+            X8SEMouseConfig,
+            action_to_button_triplet,
+            button_triplet_to_action,
+            decode_report_05_misc,
+            diff_report_packets,
+            encode_report_05_misc,
+            encode_report_06_polling_hz,
+            encode_report_08_buttons,
+            validate_safe_feature_packet,
+        )
+
+        # Official AttackShark.exe wire descriptors & slot indices (slot 5=Forward, slot 4=Back, slot 3=DPI)
+        self.assertEqual([s for s, _ in MOUSE_BUTTON_SLOTS], [0, 1, 2, 5, 4, 3])
+        self.assertEqual(button_triplet_to_action((0x01, 0x00, 0x00)), "disabled")
+        self.assertEqual(button_triplet_to_action((0x02, 0x00, 0x00)), "left_click")
+        self.assertEqual(button_triplet_to_action((0x03, 0x00, 0x00)), "right_click")
+        self.assertEqual(button_triplet_to_action((0x04, 0x00, 0x00)), "middle_click")
+        self.assertEqual(button_triplet_to_action((0x05, 0x00, 0x00)), "back")
+        self.assertEqual(button_triplet_to_action((0x06, 0x00, 0x00)), "forward")
+        self.assertEqual(button_triplet_to_action((0x0D, 0x00, 0x00)), "dpi_loop")
+        self.assertEqual(action_to_button_triplet("left_click"), (0x02, 0x00, 0x00))
+
+        # Full official debounce range: 4..50 ms (raw 2..25)
+        low_clamped = X8SEMouseConfig(debounce_ms=2).normalized()
+        self.assertEqual(low_clamped.debounce_ms, 4)
+        high_cfg = X8SEMouseConfig(debounce_ms=50).normalized()
+        self.assertEqual(high_cfg.debounce_ms, 50)
+        pkt50 = encode_report_05_misc(high_cfg)
+        self.assertEqual(pkt50[10], 25)
+        self.assertEqual(decode_report_05_misc(pkt50).debounce_ms, 50)
+
+        # Left-click lock invariant (AttackShark.exe 0x421620): never allow removing all Left Clicks
+        no_left = [(0x03, 0x00, 0x00)] * 16 + [(0x0A, 0x00, 0x00), (0x09, 0x00, 0x00)]
+        with self.assertRaises(ValueError):
+            encode_report_08_buttons(no_left)
+
+        # Dangerous / unknown Feature Report IDs, bad lengths, bad checksums, unsafe debounce blocked
+        for bad_rid in (0x09, 0x0C, 0x10, 0x22, 0xA1, 0xA2, 0xA9, 0xFF):
+            with self.assertRaises(ValueError):
+                validate_safe_feature_packet(bytes([bad_rid] + [0] * 15))
+        with self.assertRaises(ValueError):
+            validate_safe_feature_packet(bytes([0xA0, 0x0C, 0x0A, 0x00, 0x01, 0x00, 0x00, 0x00]))
+        with self.assertRaises(ValueError):
+            validate_safe_feature_packet(bytes([0x06, 0x09, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]))
+
+        bad_deb = bytearray(pkt50)
+        bad_deb[10] = 1  # 2 ms (< min=2 / 4ms)
+        hi = (sum(bad_deb[3:11]) >> 8) & 0xFF
+        lo = sum(bad_deb[3:11]) & 0xFF
+        bad_deb[11], bad_deb[12] = hi, lo
+        with self.assertRaises(ValueError):
+            validate_safe_feature_packet(bytes(bad_deb))
+
+        # Dirty-check sends only modified report(s) and verifies EEPROM readback
+        base = X8SEMouseConfig(buttons=list(DEFAULT_BUTTON_SLOTS_18))
+        edited = X8SEMouseConfig(polling_rate_hz=500, buttons=list(DEFAULT_BUTTON_SLOTS_18))
+        self.assertEqual([r for r, _ in diff_report_packets(edited, base)], [0x06])
+
+        with tempfile.TemporaryDirectory() as sysfs_tmp:
+            from pathlib import Path
+
+            sysfs_root = Path(sysfs_tmp)
+            dev_dir = sysfs_root / "hidraw99" / "device"
+            dev_dir.mkdir(parents=True)
+            (dev_dir / "uevent").write_text(
+                "HID_ID=0003:00001D57:0000FA60\nHID_NAME=Attack Shark X8 SE\n",
+                encoding="utf-8",
+            )
+            (dev_dir / "report_descriptor").write_bytes(b"\x06\x00\xff\x85\xa0\xb1\x02")
+
+            cli = X8SEClient("/dev/hidraw99", sysfs_root=sysfs_root)
+            sent_pkts: list[bytes] = []
+            fake_dev = X8SEDeviceInfo("/dev/hidraw99", 0x1D57, 0xFA60, "X8SE", "p", "u", True, True)
+            with (
+                mock.patch.object(cli, "resolve_device", return_value=fake_dev),
+                mock.patch("os.open", return_value=123),
+                mock.patch("os.close"),
+                mock.patch("select.select", return_value=([], [], [])),
+                mock.patch.object(cli, "_acquire_flock"),
+                mock.patch.object(cli, "_release_flock"),
+                mock.patch.object(cli, "_set_feature", side_effect=lambda _fd, p: sent_pkts.append(bytes(p))),
+                mock.patch.object(cli, "_wait_irq_ack", return_value=None),
+                mock.patch.object(cli, "_cmd_a0", return_value=True),
+                mock.patch.object(cli, "_get_feature", return_value=encode_report_06_polling_hz(500)),
+            ):
+                cli.apply_to_mouse(edited, baseline=base, verify=True)
+            self.assertEqual(len(sent_pkts), 1)
+            self.assertEqual(sent_pkts[0], encode_report_06_polling_hz(500))
+
+    def test_mouse_compatibility_scan_and_strict_hardware_safety_block(self) -> None:
+        from pathlib import Path
+        from antidrift.mouse.registry import (
+            list_supported_mouse_models,
+            scan_mouse_compatibility,
+            verify_write_target_safety,
+        )
+        from antidrift.mouse.x8se import (
+            X8SEClient,
+            X8SEDeviceInfo,
+            X8SEMouseConfig,
+            load_x8se_config,
+            save_x8se_config,
+        )
+
+        models = list_supported_mouse_models()
+        self.assertGreaterEqual(len(models), 1)
+        self.assertEqual(models[0].model_id, "attack_shark_x8_se")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "hidraw"
+            # hidraw0: Unsupported Logitech mouse (Generic Desktop Mouse 05 01 09 02)
+            d0 = root / "hidraw0" / "device"
+            d0.mkdir(parents=True)
+            (d0 / "uevent").write_text(
+                "HID_ID=0003:0000046D:0000C08B\nHID_NAME=Logitech G502 HERO\n",
+                encoding="utf-8",
+            )
+            (d0 / "report_descriptor").write_bytes(b"\x05\x01\x09\x02\xa1\x01\x81\x02\xc0")
+
+            # hidraw1: Matching VID/PID boot mouse interface WITHOUT vendor Feature reports (blocked for write)
+            d1 = root / "hidraw1" / "device"
+            d1.mkdir(parents=True)
+            (d1 / "uevent").write_text(
+                "HID_ID=0003:00001D57:0000FA60\nHID_NAME=Attack Shark X8 SE\n",
+                encoding="utf-8",
+            )
+            (d1 / "report_descriptor").write_bytes(b"\x05\x01\x09\x02\xa1\x01\x81\x02\xc0")
+
+            # hidraw2: Genuine Attack Shark X8 SE vendor Feature interface
+            d2 = root / "hidraw2" / "device"
+            d2.mkdir(parents=True)
+            (d2 / "uevent").write_text(
+                "HID_ID=0003:00001D57:0000FA60\nHID_NAME=Attack Shark X8 SE\n",
+                encoding="utf-8",
+            )
+            (d2 / "report_descriptor").write_bytes(b"\x06\x00\xff\x85\xa0\xb1\x02\xc0")
+
+            scan = scan_mouse_compatibility(sysfs_root=root)
+            self.assertTrue(scan.has_compatible)
+            self.assertEqual(len(scan.unsupported_mice), 1)
+            self.assertEqual(scan.unsupported_mice[0].vid_pid, "046d:c08b")
+            primary = scan.primary_for_model("attack_shark_x8_se")
+            self.assertIsNotNone(primary)
+            self.assertEqual(primary.hidraw_path, "/dev/hidraw2")
+            self.assertTrue(primary.is_feature_interface)
+
+            # Strict I/O safety blocks: wrong VID/PID, boot interface, and unknown model ID must raise ValueError
+            with self.assertRaises(ValueError):
+                verify_write_target_safety("attack_shark_x8_se", "/dev/hidraw0", sysfs_root=root)
+            with self.assertRaises(ValueError):
+                verify_write_target_safety("attack_shark_x8_se", "/dev/hidraw1", sysfs_root=root)
+            with self.assertRaises(ValueError):
+                verify_write_target_safety("unknown_model", "/dev/hidraw2", sysfs_root=root)
+
+            verified = verify_write_target_safety("attack_shark_x8_se", "/dev/hidraw2", sysfs_root=root)
+            self.assertEqual(verified.spec.model_id, "attack_shark_x8_se")
+
+            # X8SEClient._open_fd must refuse before calling os.open if sysfs fails verification
+            unsafe_cli = X8SEClient("/dev/hidraw0", sysfs_root=root)
+            spoof_dev = X8SEDeviceInfo("/dev/hidraw0", 0x1D57, 0xFA60, "Fake", "p", "u", True, True)
+            with (
+                mock.patch.object(unsafe_cli, "resolve_device", return_value=spoof_dev),
+                mock.patch("os.open") as mock_open,
+            ):
+                with self.assertRaises(ValueError):
+                    unsafe_cli.apply_to_mouse(X8SEMouseConfig(), verify=False)
+                mock_open.assert_not_called()
+
+            # Config persistence for 3D selected_mouse_model and mouse_3d_colors
+            cfg_path = Path(tmp) / "x8se_test.json"
+            cfg = X8SEMouseConfig(
+                selected_mouse_model="attack_shark_x8_se",
+                mouse_3d_colors={"shell": "#1b1d22", "accent": "#f59e0b"},
+            ).normalized()
+            save_x8se_config(cfg, cfg_path)
+            loaded = load_x8se_config(cfg_path)
+            self.assertEqual(loaded.selected_mouse_model, "attack_shark_x8_se")
+            self.assertEqual(loaded.mouse_3d_colors.get("accent"), "#f59e0b")
+
+            # UI worker threads must also refuse non-X8SE model_id before instantiating X8SEClient
+            from antidrift.mouse.mouse_tab import _MouseBatteryPingThread, _MouseReadThread, _MouseWriteThread
+
+            with mock.patch("antidrift.mouse.mouse_tab.X8SEClient") as cli_mock:
+                w_err = []
+                wt = _MouseWriteThread(X8SEMouseConfig(), hidraw_path="/dev/hidraw2", model_id="otro_mouse")
+                wt.finished_write.connect(lambda _n, _e, err: w_err.append(err))
+                wt.run()
+                rt = _MouseReadThread(hidraw_path="/dev/hidraw2", model_id="otro_mouse")
+                rt.finished_read.connect(lambda _c, _o, _e, err: w_err.append(err))
+                rt.run()
+                bt = _MouseBatteryPingThread(1000, hidraw_path="/dev/hidraw2", model_id="otro_mouse")
+                bt.finished_ping.connect(lambda _e, err: w_err.append(err))
+                bt.run()
+                cli_mock.assert_not_called()
+                self.assertEqual(len(w_err), 3)
+                self.assertTrue(all("BLOQUEO DE SEGURIDAD" in e for e in w_err))
+
+    def test_atk_catalog_detection_collision_trap_and_wrong_model_lockout(self) -> None:
+        from pathlib import Path
+        from PySide6.QtWidgets import QApplication
+        from antidrift.mouse.mouse_2d_widget import Mouse2DWidget
+        from antidrift.mouse.mouse_gunsmith_stage import MouseGunsmithStageWidget
+        from antidrift.mouse.mouse_tab import MouseTabWidget
+        from antidrift.mouse.registry import (
+            BLOCKED_BOOTLOADER_VID_PIDS,
+            BLOCKED_NON_MOUSE_VID_PIDS,
+            list_supported_mouse_models,
+            scan_mouse_compatibility,
+            verify_write_target_safety,
+        )
+
+        models = list_supported_mouse_models()
+        self.assertEqual(models[0].model_id, "attack_shark_x8_se")
+        self.assertEqual(len(models), 183)
+        self.assertIn((0x3554, 0xF400), BLOCKED_BOOTLOADER_VID_PIDS)
+        self.assertIn((0x373B, 0x3010), BLOCKED_NON_MOUSE_VID_PIDS)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "hidraw"
+            # hidraw0: ATK F1 PRO (COMPX 0x373B:0x1014, UsagePage=0xFF04, Usage=2)
+            d0 = root / "hidraw0" / "device"
+            d0.mkdir(parents=True)
+            (d0 / "uevent").write_text("HID_ID=0003:0000373B:00001014\nHID_NAME=ATK F1 PRO\n", encoding="utf-8")
+            (d0 / "report_descriptor").write_bytes(b"\x06\x04\xff\x09\x02\xa1\x01\x81\x02\xc0")
+
+            # hidraw1: 0x373B:0x12AF with BitMouse Dongle UsagePage=0xFF05:1 (must NOT match Compx Y9 Ultimate +)
+            d1 = root / "hidraw1" / "device"
+            d1.mkdir(parents=True)
+            (d1 / "uevent").write_text(
+                "HID_ID=0003:0000373B:000012AF\nHID_NAME=Wireless mouse 8k NANO dongle-L\n", encoding="utf-8"
+            )
+            (d1 / "report_descriptor").write_bytes(b"\x06\x05\xff\x09\x01\xa1\x01\x81\x02\xc0")
+
+            # hidraw2: ATK Prism Monitor 27 (0x373B:0x3010, UsagePage=0xFF05:1) -> non-mouse trap, must be ignored
+            d2 = root / "hidraw2" / "device"
+            d2.mkdir(parents=True)
+            (d2 / "uevent").write_text(
+                "HID_ID=0003:0000373B:00003010\nHID_NAME=ATK Prism Monitor 27\n", encoding="utf-8"
+            )
+            (d2 / "report_descriptor").write_bytes(b"\x06\x05\xff\x09\x01\xa1\x01\x81\x02\xc0")
+
+            # hidraw3: Compx Bootloader (0x3554:0xF400) -> must be blocked in unsupported_mice
+            d3 = root / "hidraw3" / "device"
+            d3.mkdir(parents=True)
+            (d3 / "uevent").write_text("HID_ID=0003:00003554:0000F400\nHID_NAME=Compx Boot\n", encoding="utf-8")
+            (d3 / "report_descriptor").write_bytes(b"\x06\x02\xff\x09\x02\xa1\x01\x81\x02\xc0")
+
+            scan = scan_mouse_compatibility(sysfs_root=root)
+            comp_ids = {m.spec.model_id for m in scan.compatible}
+            self.assertIn("atk_compx_atk_f1_pro", comp_ids)
+            self.assertNotIn("atk_compx_atk_y9_ultimate", comp_ids)
+            self.assertEqual(len(scan.detected_dongles), 1)
+            self.assertEqual(scan.detected_dongles[0].provider, "BITMOUSE")
+            self.assertEqual(len(scan.unsupported_mice), 1)
+            self.assertIn("Bootloader", scan.unsupported_mice[0].reason)
+
+            # Even when an ATK mouse is detected, writes remain blocked until native driver is verified
+            with self.assertRaises(ValueError):
+                verify_write_target_safety("atk_compx_atk_f1_pro", "/dev/hidraw0", sysfs_root=root)
+            with self.assertRaises(ValueError):
+                verify_write_target_safety("attack_shark_x8_se", "/dev/hidraw3", sysfs_root=root)
+
+        # Searchable compatibility selector works smoothly for 183 models
+        _app = QApplication.instance() or QApplication([])
+        stage = MouseGunsmithStageWidget(Mouse2DWidget(gunsmith_mode=True))
+        stage._cm_search.setText("VXE R1 PRO")
+        _app.processEvents()
+        self.assertGreater(stage._cm_list_lay.count(), 1)
+        stage.close()
+
+        # Selecting an incorrect/non-matching model in UI keeps hardware writes 100% locked
+        with tempfile.TemporaryDirectory() as cfg_tmp:
+            old_xdg = os.environ.get("XDG_CONFIG_HOME")
+            os.environ["XDG_CONFIG_HOME"] = cfg_tmp
+            try:
+                with (
+                    mock.patch("antidrift.mouse.mouse_tab.find_x8se_hidraw_devices", return_value=[]),
+                    mock.patch("antidrift.mouse.mouse_tab.scan_mouse_compatibility") as scan_mock,
+                ):
+                    from antidrift.mouse.registry import CompatibleMouseMatch, get_mouse_model_spec
+                    x8_spec = get_mouse_model_spec("attack_shark_x8_se")
+                    scan_mock.return_value = scan_mouse_compatibility(sysfs_root=Path("/nonexistent_sysfs_test"))
+                    tab = MouseTabWidget()
+                    tab._matched_compat = CompatibleMouseMatch(
+                        spec=x8_spec,
+                        hidraw_path="/dev/hidraw99",
+                        vendor_id=0x1D57,
+                        product_id=0xFA60,
+                        name="Attack Shark X8 SE",
+                        phys="",
+                        uniq="",
+                        has_permission=True,
+                        is_feature_interface=True,
+                    )
+                    tab._on_model_selected("atk_compx_atk_f1_pro")
+                    self.assertFalse(tab._can_control_hardware())
+                    self.assertFalse(tab._btn_apply.isEnabled())
+                    tab.close()
             finally:
                 if old_xdg is None:
                     os.environ.pop("XDG_CONFIG_HOME", None)

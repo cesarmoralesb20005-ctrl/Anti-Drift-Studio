@@ -18,6 +18,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--minimized", action="store_true")
     parser.add_argument("--open-clip", default="")
+    parser.add_argument("--big-picture", action="store_true")
     args, qt_args = parser.parse_known_args(raw_argv[1:])
 
     if args.open_clip:
@@ -37,7 +38,9 @@ def main(argv: list[str] | None = None) -> int:
         initial_clip_path=args.open_clip,
     )
     app.setWindowIcon(window.windowIcon())
-    if args.open_clip or not args.minimized:
+    if args.big_picture:
+        window.open_big_picture()
+    elif args.open_clip or not args.minimized:
         window.show()
     elif window._tray is None:
         window.show()

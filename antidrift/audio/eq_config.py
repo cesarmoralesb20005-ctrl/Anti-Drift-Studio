@@ -280,7 +280,7 @@ def biquad_coefficients(
     sample_rate: float = 48000.0,
 ) -> tuple[float, float, float, float, float, float]:
     """Return normalized RBJ biquad coefficients (b0, b1, b2, a0, a1, a2)."""
-    if abs(gain_db) < 1e-6:
+    if filter_type != "highpass" and abs(gain_db) < 1e-6:
         return (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
     w0 = 2.0 * math.pi * max(5.0, min(freq_hz, sample_rate * 0.49)) / sample_rate
     cos_w = math.cos(w0)
@@ -288,7 +288,14 @@ def biquad_coefficients(
     a_amp = 10.0 ** (gain_db / 40.0)
     alpha = sin_w / (2.0 * max(0.1, q))
 
-    if filter_type == "lowshelf":
+    if filter_type == "highpass":
+        b0 = (1.0 + cos_w) * 0.5
+        b1 = -(1.0 + cos_w)
+        b2 = (1.0 + cos_w) * 0.5
+        a0 = 1.0 + alpha
+        a1 = -2.0 * cos_w
+        a2 = 1.0 - alpha
+    elif filter_type == "lowshelf":
         beta = 2.0 * math.sqrt(a_amp) * alpha
         b0 = a_amp * ((a_amp + 1.0) - (a_amp - 1.0) * cos_w + beta)
         b1 = 2.0 * a_amp * ((a_amp - 1.0) - (a_amp + 1.0) * cos_w)
@@ -314,6 +321,29 @@ def biquad_coefficients(
     return (b0, b1, b2, a0, a1, a2)
 
 
+def evaluate_biquad_filters_db(
+    filters: list[tuple[float, float, float, float, float, float]],
+    freqs_hz: list[float],
+    preamp_db: float = 0.0,
+    sample_rate: float = 48000.0,
+) -> list[float]:
+    """Evaluate total magnitude response (dB) of cascaded biquad filters."""
+    curve: list[float] = []
+    for f in freqs_hz:
+        w = 2.0 * math.pi * f / sample_rate
+        z1 = cmath.exp(-1j * w)
+        z2 = z1 * z1
+        mag_sq = 1.0
+        for b0, b1, b2, a0, a1, a2 in filters:
+            num = b0 + b1 * z1 + b2 * z2
+            den = a0 + a1 * z1 + a2 * z2
+            ratio = num / den
+            mag_sq *= ratio.real * ratio.real + ratio.imag * ratio.imag
+        db = preamp_db + (10.0 * math.log10(max(1e-12, mag_sq)))
+        curve.append(round(db, 2))
+    return curve
+
+
 def compute_eq_curve_db(
     band_gains: list[float],
     preamp_db: float = 0.0,
@@ -335,21 +365,7 @@ def compute_eq_curve_db(
         for ftype, f0, q, g in zip(EQ_BAND_TYPES, EQ_BAND_FREQS, EQ_BAND_Q, gains)
         if abs(g) >= 1e-6
     ]
-
-    curve: list[float] = []
-    for f in freqs_hz:
-        w = 2.0 * math.pi * f / sample_rate
-        z1 = cmath.exp(-1j * w)
-        z2 = z1 * z1
-        mag_sq = 1.0
-        for b0, b1, b2, a0, a1, a2 in filters:
-            num = b0 + b1 * z1 + b2 * z2
-            den = a0 + a1 * z1 + a2 * z2
-            ratio = num / den
-            mag_sq *= ratio.real * ratio.real + ratio.imag * ratio.imag
-        db = eff_pre + (10.0 * math.log10(max(1e-12, mag_sq)))
-        curve.append(round(db, 2))
-    return curve
+    return evaluate_biquad_filters_db(filters, freqs_hz, eff_pre, sample_rate)
 
 
 def load_eq_config(path: Path | None = None) -> EqualizerConfig:

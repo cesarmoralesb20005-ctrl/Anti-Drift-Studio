@@ -7,6 +7,7 @@ import shutil
 import struct
 import subprocess
 from dataclasses import asdict
+from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import (
@@ -18,6 +19,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFrame,
     QGridLayout,
@@ -33,6 +35,7 @@ from PySide6.QtWidgets import (
 from .. import theme
 from ..service_ctrl import MIC_SERVICE_NAME, run_service_action
 from ..widgets.fit_scroll import FitWidthScrollArea
+from .eq_curve import DoubleClickResetSlider, EqCurveWidget, format_db_value
 from .mic_backend import (
     MIC_SOURCE_NAME,
     MicBackendStatus,
@@ -42,11 +45,21 @@ from .mic_backend import (
     start_or_update_mic,
 )
 from .mic_config import (
+    MIC_EQ_FREQS,
+    MIC_EQ_LABELS,
+    MIC_EQ_ROLES,
     MIC_PRESETS,
+    MIC_VOCAL_EQ_PRESETS,
     MicConsoleConfig,
     apply_preset_to_config,
+    clamp_mic_eq_bands,
+    compute_mic_eq_curve_db,
+    compute_mic_eq_headroom_db,
+    effective_mic_hpf_hz,
     load_mic_config,
+    macro_to_eq_bands,
     save_mic_config,
+    sync_macros_from_eq_bands,
 )
 
 
@@ -463,6 +476,14 @@ class MicConsoleTabWidget(QWidget):
         self._config: MicConsoleConfig = load_mic_config()
         self._updating_ui = False
         self._meter_thread: _MicLevelThread | None = None
+        self._ab_proc: subprocess.Popen | None = None
+        self._ab_mode: str = ""  # "recording" | "playing" | ""
+        self._ab_wav_path: Path = Path.home() / ".cache" / "antidrift-studio" / "mic_ab_test.wav"
+        self._ab_countdown_ms: int = 0
+
+        self._ab_timer = QTimer(self)
+        self._ab_timer.setInterval(120)
+        self._ab_timer.timeout.connect(self._on_ab_tick)
 
         self._live_timer = QTimer(self)
         self._live_timer.setSingleShot(True)
@@ -483,7 +504,8 @@ class MicConsoleTabWidget(QWidget):
             QTimer.singleShot(300, self._initial_sync)
 
     def shutdown(self) -> None:
-        """Stop live meter thread and flush pending microphone console config."""
+        """Stop live meter thread, A/B test subprocess, and flush pending config."""
+        self._stop_ab_proc()
         if self._meter_thread is not None:
             self._meter_thread.stop()
             self._meter_thread = None
@@ -819,7 +841,160 @@ class MicConsoleTabWidget(QWidget):
         mix_lay.addWidget(sfx_note)
         lay.addWidget(mixer_card)
 
-        # ── Card 3: Dedicated Puerta Antirruidos (OBS Noise Gate) ──
+        # ── Card 3: 7-Band Vocal Parametric EQ + Gain Staging + A/B Voice Test ──
+        eq_card = QFrame()
+        eq_card.setObjectName("Card")
+        eq_lay = QVBoxLayout(eq_card)
+        eq_lay.setSpacing(10)
+
+        eq_hdr = QHBoxLayout()
+        eq_hdr.setSpacing(8)
+        eq_title = QLabel("Ecualizador Vocal Pro (7 Bandas)")
+        eq_title.setObjectName("SectionTitle")
+        eq_hdr.addWidget(eq_title)
+
+        self._eq_bypass_btn = QPushButton("Bypass EQ (A/B)")
+        self._eq_bypass_btn.setObjectName("MiniPill")
+        self._eq_bypass_btn.setCheckable(True)
+        self._eq_bypass_btn.setToolTip(
+            "Desactiva solo el EQ (mantiene reducción de ruido/compresor) para comparar A/B al instante."
+        )
+        self._eq_bypass_btn.toggled.connect(self._on_eq_bypass_toggled)
+        eq_hdr.addWidget(self._eq_bypass_btn)
+
+        self._auto_headroom_chk = QCheckBox("Auto-Headroom")
+        self._auto_headroom_chk.setToolTip(
+            "Compensa automáticamente la ganancia previa para que los realces de EQ no choquen contra el limitador."
+        )
+        self._auto_headroom_chk.toggled.connect(self._on_auto_headroom_toggled)
+        eq_hdr.addWidget(self._auto_headroom_chk)
+
+        eq_hdr.addStretch(1)
+
+        self._ab_rec_btn = QPushButton("🎙 Probar 4s")
+        self._ab_rec_btn.setObjectName("MiniPill")
+        self._ab_rec_btn.setToolTip(
+            "Graba 4 segundos del micrófono procesado para escuchar al instante tu cambio de EQ."
+        )
+        self._ab_rec_btn.clicked.connect(self._on_ab_record_clicked)
+        eq_hdr.addWidget(self._ab_rec_btn)
+
+        self._ab_play_btn = QPushButton("▶ Escuchar")
+        self._ab_play_btn.setObjectName("MiniPill")
+        self._ab_play_btn.setEnabled(False)
+        self._ab_play_btn.clicked.connect(self._on_ab_play_clicked)
+        eq_hdr.addWidget(self._ab_play_btn)
+
+        eq_flat_btn = QPushButton("EQ Plano")
+        eq_flat_btn.setObjectName("MiniPill")
+        eq_flat_btn.clicked.connect(self._on_eq_flat_clicked)
+        eq_hdr.addWidget(eq_flat_btn)
+        eq_lay.addLayout(eq_hdr)
+
+        eq_preset_row = QHBoxLayout()
+        eq_preset_row.setSpacing(6)
+        eq_preset_lbl = QLabel("Perfiles Vocales:")
+        eq_preset_lbl.setStyleSheet("font-weight:700;")
+        eq_preset_row.addWidget(eq_preset_lbl)
+        self._vocal_eq_preset_btns: dict[str, QPushButton] = {}
+        for pname, pinfo in MIC_VOCAL_EQ_PRESETS.items():
+            pbtn = QPushButton(pname)
+            pbtn.setObjectName("MiniPill")
+            pbtn.setCheckable(True)
+            pbtn.setToolTip(str(pinfo.get("desc", "")))
+            pbtn.clicked.connect(lambda _c=False, name=pname: self._on_vocal_preset_clicked(name))
+            eq_preset_row.addWidget(pbtn)
+            self._vocal_eq_preset_btns[pname] = pbtn
+        eq_preset_row.addStretch(1)
+        self._ab_status_lbl = QLabel("")
+        self._ab_status_lbl.setObjectName("MutedNote")
+        eq_preset_row.addWidget(self._ab_status_lbl)
+        eq_lay.addLayout(eq_preset_row)
+
+        self._vocal_curve = EqCurveWidget(
+            freqs=MIC_EQ_FREQS,
+            labels=MIC_EQ_LABELS,
+            f_min=40.0,
+            f_max=20000.0,
+            evaluate_fn=lambda bands, fs: compute_mic_eq_curve_db(
+                bands,
+                effective_mic_hpf_hz(self._config),
+                False,
+                freqs_hz=fs,
+                bypass=False,
+            ),
+            headroom_fn=lambda bands, _p, auto, bypass: compute_mic_eq_headroom_db(
+                bands, auto, bypass=bypass
+            ),
+            bypass_badge_text="BYPASS EQ ACTIVO · Voz sin ecualización",
+        )
+        self._vocal_curve.band_changed.connect(self._on_eq_band_changed)
+        self._vocal_curve.band_reset.connect(self._on_eq_band_reset)
+        eq_lay.addWidget(self._vocal_curve)
+
+        sliders_frame = QFrame()
+        sliders_frame.setObjectName("InsetPanel")
+        sliders_lay = QHBoxLayout(sliders_frame)
+        sliders_lay.setContentsMargins(10, 8, 10, 8)
+        sliders_lay.setSpacing(6)
+
+        # Dedicated HPF vertical slider on the left
+        hpf_col = QVBoxLayout()
+        hpf_col.setSpacing(2)
+        self._hpf_val_lbl = QLabel("Auto")
+        self._hpf_val_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._hpf_val_lbl.setStyleSheet("font-family:'JetBrains Mono'; font-size:10px; font-weight:700;")
+        hpf_col.addWidget(self._hpf_val_lbl)
+
+        self._hpf_slider = DoubleClickResetSlider(Qt.Orientation.Vertical)
+        self._hpf_slider.setRange(0, 13)  # 0 = Auto, 1..13 -> 40..160 Hz step 10 Hz
+        self._hpf_slider.setMinimumHeight(96)
+        self._hpf_slider.setToolTip(
+            "Filtro Paso Alto (HPF): limpia retumbo de escritorio y aire por debajo de esta frecuencia · Doble clic = Auto"
+        )
+        self._hpf_slider.valueChanged.connect(self._on_hpf_slider_changed)
+        self._hpf_slider.reset_requested.connect(lambda: self._hpf_slider.setValue(0))
+        hpf_col.addWidget(self._hpf_slider, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        hpf_name = QLabel("HPF\nCorte")
+        hpf_name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hpf_name.setObjectName("MutedNote")
+        hpf_name.setStyleSheet("font-size:10px;")
+        hpf_col.addWidget(hpf_name)
+        sliders_lay.addLayout(hpf_col, 1)
+
+        self._eq_band_sliders: list[DoubleClickResetSlider] = []
+        self._eq_band_val_lbls: list[QLabel] = []
+        for idx, (lbl_txt, role_txt) in enumerate(zip(MIC_EQ_LABELS, MIC_EQ_ROLES)):
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            v_lbl = QLabel("0.0")
+            v_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            v_lbl.setStyleSheet("font-family:'JetBrains Mono'; font-size:10px; font-weight:700;")
+            col.addWidget(v_lbl)
+
+            sl = DoubleClickResetSlider(Qt.Orientation.Vertical)
+            sl.setRange(-24, 24)  # -12.0 .. +12.0 dB in 0.5 dB steps
+            sl.setMinimumHeight(96)
+            sl.setToolTip(f"{lbl_txt} Hz ({role_txt}) · Doble clic = 0.0 dB")
+            sl.valueChanged.connect(lambda raw_v, b_idx=idx: self._on_eq_slider_changed(b_idx, raw_v))
+            sl.reset_requested.connect(lambda b_idx=idx: self._on_eq_band_reset(b_idx))
+            col.addWidget(sl, 0, Qt.AlignmentFlag.AlignHCenter)
+
+            n_lbl = QLabel(f"{lbl_txt}\n{role_txt}")
+            n_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            n_lbl.setObjectName("MutedNote")
+            n_lbl.setStyleSheet("font-size:10px;")
+            col.addWidget(n_lbl)
+
+            sliders_lay.addLayout(col, 1)
+            self._eq_band_sliders.append(sl)
+            self._eq_band_val_lbls.append(v_lbl)
+
+        eq_lay.addWidget(sliders_frame)
+        lay.addWidget(eq_card)
+
+        # ── Card 4: Dedicated Puerta Antirruidos (OBS Noise Gate) ──
         gate_card = QFrame()
         gate_card.setObjectName("Card")
         gate_lay = QVBoxLayout(gate_card)
@@ -905,10 +1080,52 @@ class MicConsoleTabWidget(QWidget):
             for name, btn in self._mode_buttons.items():
                 btn.setChecked(name == c.voice_mode)
 
+            self._refresh_eq_widgets()
             self._refresh_button_styles()
         finally:
             self._updating_ui = False
         self._sync_hw_source_controls()
+
+    def _refresh_eq_widgets(self) -> None:
+        c = self._config
+        bands = clamp_mic_eq_bands(c.eq_bands)
+        self._eq_bypass_btn.blockSignals(True)
+        self._auto_headroom_chk.blockSignals(True)
+        self._hpf_slider.blockSignals(True)
+        try:
+            self._eq_bypass_btn.setChecked(c.eq_bypass)
+            self._eq_bypass_btn.setText("Bypass EQ: ON" if c.eq_bypass else "Bypass EQ (A/B)")
+            self._auto_headroom_chk.setChecked(c.auto_headroom)
+            hpf_step = 0 if c.eq_hpf_hz <= 0 else max(1, min(13, round((c.eq_hpf_hz - 30) / 10)))
+            self._hpf_slider.setValue(hpf_step)
+            self._hpf_val_lbl.setText(
+                f"Auto ({int(effective_mic_hpf_hz(c))})" if c.eq_hpf_hz <= 0 else f"{c.eq_hpf_hz} Hz"
+            )
+            for idx, (sl, lbl) in enumerate(zip(self._eq_band_sliders, self._eq_band_val_lbls)):
+                val = bands[idx]
+                sl.blockSignals(True)
+                sl.setValue(round(val * 2.0))
+                sl.blockSignals(False)
+                lbl.setText(format_db_value(val))
+            for pname, pinfo in MIC_VOCAL_EQ_PRESETS.items():
+                p_bands = pinfo["bands"]
+                p_hpf = int(pinfo.get("hpf_hz", 0))
+                matched = (
+                    all(abs(bands[i] - float(p_bands[i])) < 0.15 for i in range(len(bands)))
+                    and int(c.eq_hpf_hz) == p_hpf
+                )
+                self._vocal_eq_preset_btns[pname].setChecked(matched)
+        finally:
+            self._eq_bypass_btn.blockSignals(False)
+            self._auto_headroom_chk.blockSignals(False)
+            self._hpf_slider.blockSignals(False)
+        self._vocal_curve.set_response_state(
+            bands,
+            0.0,
+            c.auto_headroom,
+            c.enabled,
+            c.eq_bypass,
+        )
 
     def _refresh_button_styles(self) -> None:
         if self._config.enabled:
@@ -990,7 +1207,7 @@ class MicConsoleTabWidget(QWidget):
     def _on_meter_level(self, level: float) -> None:
         self._meter.set_level(level, muted=self._config.muted)
 
-    def _sync_config_from_knobs(self) -> bool:
+    def _sync_config_from_knobs(self, *, sender=None) -> bool:
         """Copy knob values into config; return True if Monitor crossed zero boundary."""
         prev_mon = self._config.monitor_pct
         self._config.mic_gain_pct = self._knob_mic.value()
@@ -998,6 +1215,12 @@ class MicConsoleTabWidget(QWidget):
         self._config.treble_db = round(self._knob_treble.scaled_value(), 1)
         self._config.mid_db = round(self._knob_mid.scaled_value(), 1)
         self._config.bass_db = round(self._knob_bass.scaled_value(), 1)
+        if sender in (self._knob_bass, self._knob_mid, self._knob_treble):
+            self._config.eq_bands = macro_to_eq_bands(
+                self._config.bass_db,
+                self._config.mid_db,
+                self._config.treble_db,
+            )
         self._config.record_pct = self._knob_record.value()
         self._config.monitor_pct = self._knob_monitor.value()
         self._config.comp_pct = self._knob_comp.value()
@@ -1014,7 +1237,8 @@ class MicConsoleTabWidget(QWidget):
     def _on_any_knob_changed(self, _val: int) -> None:
         if self._updating_ui:
             return
-        mon_toggled = self._sync_config_from_knobs()
+        sender = self.sender()
+        mon_toggled = self._sync_config_from_knobs(sender=sender)
         gate_or_nr_knobs = (
             self._knob_rnnoise_vad,
             self._knob_speex,
@@ -1024,16 +1248,191 @@ class MicConsoleTabWidget(QWidget):
             self._knob_gate_hold,
             self._knob_gate_release,
         )
-        if self.sender() not in gate_or_nr_knobs:
+        if sender not in gate_or_nr_knobs:
             self._config.voice_mode = "Personalizado"
             for btn in self._mode_buttons.values():
                 btn.setChecked(False)
+        if sender in (self._knob_bass, self._knob_mid, self._knob_treble):
+            self._refresh_eq_widgets()
         self._save_timer.start()
         if self._config.enabled:
             if mon_toggled:
                 self._apply_backend_full()
             else:
                 self._live_timer.start()
+
+    def _sync_macro_knobs_from_eq(self) -> None:
+        bass_db, mid_db, treble_db = sync_macros_from_eq_bands(self._config.eq_bands)
+        self._config.bass_db = bass_db
+        self._config.mid_db = mid_db
+        self._config.treble_db = treble_db
+        self._updating_ui = True
+        try:
+            self._knob_bass.set_scaled_silent(bass_db)
+            self._knob_mid.set_scaled_silent(mid_db)
+            self._knob_treble.set_scaled_silent(treble_db)
+            self._config.voice_mode = "Personalizado"
+            for btn in self._mode_buttons.values():
+                btn.setChecked(False)
+        finally:
+            self._updating_ui = False
+
+    def _on_eq_slider_changed(self, idx: int, raw_half_db: int) -> None:
+        if self._updating_ui:
+            return
+        self._on_eq_band_changed(idx, raw_half_db / 2.0)
+
+    def _on_eq_band_changed(self, idx: int, db: float) -> None:
+        if not (0 <= idx < len(MIC_EQ_FREQS)):
+            return
+        bands = clamp_mic_eq_bands(self._config.eq_bands)
+        bands[idx] = round(max(-12.0, min(12.0, float(db))), 1)
+        self._config.eq_bands = bands
+        self._sync_macro_knobs_from_eq()
+        self._refresh_eq_widgets()
+        self._save_timer.start()
+        if self._config.enabled:
+            self._live_timer.start()
+
+    def _on_eq_band_reset(self, idx: int) -> None:
+        self._on_eq_band_changed(idx, 0.0)
+
+    def _on_hpf_slider_changed(self, step: int) -> None:
+        if self._updating_ui:
+            return
+        self._config.eq_hpf_hz = 0 if step <= 0 else (30 + int(step) * 10)
+        self._config.sanitized()
+        self._refresh_eq_widgets()
+        self._save_timer.start()
+        if self._config.enabled:
+            self._live_timer.start()
+
+    def _on_eq_bypass_toggled(self, checked: bool) -> None:
+        if self._updating_ui:
+            return
+        self._config.eq_bypass = bool(checked)
+        self._refresh_eq_widgets()
+        self._save_timer.start()
+        if self._config.enabled:
+            self._live_timer.start()
+
+    def _on_auto_headroom_toggled(self, checked: bool) -> None:
+        if self._updating_ui:
+            return
+        self._config.auto_headroom = bool(checked)
+        self._refresh_eq_widgets()
+        self._save_timer.start()
+        if self._config.enabled:
+            self._live_timer.start()
+
+    def _on_vocal_preset_clicked(self, name: str) -> None:
+        preset = MIC_VOCAL_EQ_PRESETS.get(name)
+        if not preset or self._updating_ui:
+            return
+        self._config.eq_bands = clamp_mic_eq_bands(preset["bands"])
+        self._config.eq_hpf_hz = int(preset.get("hpf_hz", 0))
+        self._config.eq_bypass = False
+        self._sync_macro_knobs_from_eq()
+        self._refresh_eq_widgets()
+        save_mic_config(self._config)
+        if self._config.enabled:
+            self._live_timer.start()
+
+    def _on_eq_flat_clicked(self) -> None:
+        self._on_vocal_preset_clicked("Plano")
+
+    def _stop_ab_proc(self) -> None:
+        self._ab_timer.stop()
+        proc = self._ab_proc
+        self._ab_proc = None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=0.5)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+        self._ab_mode = ""
+        self._ab_rec_btn.setText("🎙 Probar 4s")
+        self._ab_play_btn.setText("▶ Escuchar")
+        self._ab_play_btn.setEnabled(self._ab_wav_path.exists() and self._ab_wav_path.stat().st_size > 44)
+
+    def _on_ab_record_clicked(self) -> None:
+        if self._ab_mode == "recording":
+            self._stop_ab_proc()
+            self._ab_status_lbl.setText("Grabación lista · pulsa ▶ Escuchar")
+            return
+        self._stop_ab_proc()
+        rec_bin = shutil.which("pw-record") or shutil.which("parecord")
+        if not rec_bin:
+            self._ab_status_lbl.setText("Falta pw-record/parecord")
+            return
+        src = MIC_SOURCE_NAME if self._config.enabled else (
+            self._config.target_source or str(self._source_combo.currentData() or "")
+        )
+        if not src:
+            self._ab_status_lbl.setText("Sin micrófono disponible")
+            return
+        self._ab_wav_path.parent.mkdir(parents=True, exist_ok=True)
+        cmd = (
+            [rec_bin, f"--target={src}", "--rate=48000", "--channels=1", str(self._ab_wav_path)]
+            if rec_bin.endswith("pw-record")
+            else [rec_bin, f"--device={src}", "--rate=48000", "--channels=1", "--file-format=wav", str(self._ab_wav_path)]
+        )
+        try:
+            self._ab_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            self._ab_status_lbl.setText("No se pudo iniciar grabación")
+            return
+        self._ab_mode = "recording"
+        self._ab_countdown_ms = 4000
+        self._ab_rec_btn.setText("⏹ Detener (4.0s)")
+        self._ab_play_btn.setEnabled(False)
+        self._ab_status_lbl.setText("Habla ahora para probar tu voz...")
+        self._ab_timer.start()
+
+    def _on_ab_play_clicked(self) -> None:
+        if self._ab_mode == "playing":
+            self._stop_ab_proc()
+            self._ab_status_lbl.setText("Reproducción detenida")
+            return
+        if not self._ab_wav_path.exists():
+            return
+        self._stop_ab_proc()
+        play_bin = shutil.which("pw-play") or shutil.which("paplay")
+        if not play_bin:
+            self._ab_status_lbl.setText("Falta pw-play/paplay")
+            return
+        try:
+            self._ab_proc = subprocess.Popen(
+                [play_bin, str(self._ab_wav_path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            self._ab_status_lbl.setText("No se pudo reproducir")
+            return
+        self._ab_mode = "playing"
+        self._ab_play_btn.setText("⏹ Detener")
+        self._ab_status_lbl.setText("Reproduciendo prueba A/B...")
+        self._ab_timer.start()
+
+    def _on_ab_tick(self) -> None:
+        if self._ab_mode == "recording":
+            self._ab_countdown_ms = max(0, self._ab_countdown_ms - 120)
+            if self._ab_countdown_ms <= 0 or (self._ab_proc is not None and self._ab_proc.poll() is not None):
+                self._stop_ab_proc()
+                self._ab_status_lbl.setText(
+                    "Grabación lista · pulsa ▶ Escuchar" if self._ab_play_btn.isEnabled() else "Sin audio"
+                )
+                return
+            self._ab_rec_btn.setText(f"⏹ Detener ({self._ab_countdown_ms / 1000.0:.1f}s)")
+        elif self._ab_mode == "playing":
+            if self._ab_proc is None or self._ab_proc.poll() is not None:
+                self._stop_ab_proc()
+                self._ab_status_lbl.setText("Prueba finalizada")
 
     def _on_mode_clicked(self, mode_name: str) -> None:
         if self._updating_ui:
@@ -1125,6 +1524,7 @@ class MicConsoleTabWidget(QWidget):
             return
         self._config.enabled = bool(checked)
         self._refresh_button_styles()
+        self._refresh_eq_widgets()
         save_mic_config(self._config)
         self._apply_backend_full()
         self._ensure_meter_running()
@@ -1168,6 +1568,7 @@ class MicConsoleTabWidget(QWidget):
         self._enable_btn.style().unpolish(self._enable_btn)
         self._enable_btn.style().polish(self._enable_btn)
         self._meter.update()
+        self._vocal_curve.update()
         for knob in self._all_knobs:
             knob.update()
 

@@ -270,13 +270,25 @@ def is_wheel_device_name(name: str | None) -> bool:
     return any(tok in low for tok in _WHEEL_NAME_TOKENS)
 
 
+_DS4_SPOOF_XBOX_OUI_PREFIXES: tuple[str, ...] = (
+    # GameSir Nova / Nova 2 Lite (and compatible third-party Xbox-layout pads in DS4 mode)
+    # enumerate as 054c:09cc ("Sony Computer Entertainment Wireless Controller") with Foxconn/receiver OUI.
+    "00:01:6c:",
+)
+
+
 def detect_controller_family(
-    name: str | None, vid_pid: str | None
+    name: str | None,
+    vid_pid: str | None,
+    uniq: str | None = None,
 ) -> str:
     """Detect visual family: 'xbox' | 'playstation' | 'nintendo_pro' | 'joycon' | 'wheel'."""
     low = (name or "").lower()
     vp = (vid_pid or "").lower()
     vid, pid = (vp.split(":", 1) + [""])[:2] if ":" in vp else ("", "")
+    raw_uniq = (uniq or "").strip().lower()
+    if "|uniq:" in raw_uniq:
+        raw_uniq = raw_uniq.split("|uniq:", 1)[1].strip()
 
     if (
         vid in ("044f", "0eb7", "346e")
@@ -296,6 +308,9 @@ def detect_controller_family(
     if vid in ("045e", "0e6f", "24c6", "20d6", "3537") or any(
         k in low for k in ("xbox", "x-box", "xinput", "gamesir")
     ):
+        return "xbox"
+
+    if vid == "054c" and any(raw_uniq.startswith(pfx) for pfx in _DS4_SPOOF_XBOX_OUI_PREFIXES):
         return "xbox"
 
     if vid == "054c" or any(
@@ -1444,7 +1459,9 @@ class ControllerReaderThread(QThread):
                         self._raw_combo_pedal = 0
 
                         family = detect_controller_family(
-                            devices.physical_name, devices.physical_vid_pid
+                            devices.physical_name,
+                            devices.physical_vid_pid,
+                            devices.physical_stable_id,
                         )
                         state = ControllerState(
                             controller_family=family,
