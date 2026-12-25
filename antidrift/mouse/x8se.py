@@ -871,7 +871,17 @@ class X8SEClient:
         dev = self.resolve_device()
         if dev is None:
             raise FileNotFoundError("Attack Shark X8 SE compatible no detectado en /sys/class/hidraw")
-        verify_write_target_safety("attack_shark_x8_se", dev.hidraw_path, sysfs_root=self.sysfs_root)
+        if dev.vendor_id != X8SE_VENDOR_ID or dev.product_id not in X8SE_PRODUCT_IDS:
+            raise ValueError(
+                f"BLOQUEO DE SEGURIDAD: {dev.hidraw_path} ({dev.vendor_id:04X}:{dev.product_id:04X}) "
+                "no pertenece a Attack Shark X8 SE."
+            )
+        verify_write_target_safety(
+            "attack_shark_x8_se",
+            dev.hidraw_path,
+            sysfs_root=self.sysfs_root,
+            expected_driver_id="x8se",
+        )
         if not dev.has_permission:
             raise PermissionError(errno.EACCES, "Sin permiso de lectura/escritura en " + dev.hidraw_path)
         return os.open(dev.hidraw_path, os.O_RDWR | os.O_NONBLOCK)

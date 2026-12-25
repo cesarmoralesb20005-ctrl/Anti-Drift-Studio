@@ -4060,11 +4060,35 @@ class AttackSharkX8SETests(unittest.TestCase):
             self.assertEqual(len(scan.unsupported_mice), 1)
             self.assertIn("Bootloader", scan.unsupported_mice[0].reason)
 
-            # Even when an ATK mouse is detected, writes remain blocked until native driver is verified
+            # ATK COMPX device passes ONLY for its own model & driver_id, NEVER for X8SE or BITMOUSE
+            ok_compx = verify_write_target_safety(
+                "atk_compx_atk_f1_pro",
+                "/dev/hidraw0",
+                sysfs_root=root,
+                expected_driver_id="atk_compx",
+            )
+            self.assertEqual(ok_compx.spec.model_id, "atk_compx_atk_f1_pro")
             with self.assertRaises(ValueError):
-                verify_write_target_safety("atk_compx_atk_f1_pro", "/dev/hidraw0", sysfs_root=root)
+                verify_write_target_safety(
+                    "atk_compx_atk_f1_pro",
+                    "/dev/hidraw0",
+                    sysfs_root=root,
+                    expected_driver_id="x8se",
+                )
+            with self.assertRaises(ValueError):
+                verify_write_target_safety(
+                    "atk_compx_atk_f1_pro",
+                    "/dev/hidraw0",
+                    sysfs_root=root,
+                    expected_driver_id="atk_bitmouse",
+                )
+            with self.assertRaises(ValueError):
+                verify_write_target_safety("attack_shark_x8_se", "/dev/hidraw0", sysfs_root=root)
             with self.assertRaises(ValueError):
                 verify_write_target_safety("attack_shark_x8_se", "/dev/hidraw3", sysfs_root=root)
+            pending_model = next(m for m in models if not m.supports_native_control)
+            with self.assertRaises(ValueError):
+                verify_write_target_safety(pending_model.model_id, "/dev/hidraw0", sysfs_root=root)
 
         # Searchable compatibility selector works smoothly for 183 models
         _app = QApplication.instance() or QApplication([])
@@ -4107,6 +4131,327 @@ class AttackSharkX8SETests(unittest.TestCase):
                     os.environ.pop("XDG_CONFIG_HOME", None)
                 else:
                     os.environ["XDG_CONFIG_HOME"] = old_xdg
+
+    def test_atk_drivers_isolation_protocol_validation_and_roundtrips(self) -> None:
+        from pathlib import Path
+        from antidrift.mouse import x8se as x8se_mod
+        from antidrift.mouse.drivers import bitmouse as bitmouse_mod
+        from antidrift.mouse.drivers import common as common_mod
+        from antidrift.mouse.drivers import compx as compx_mod
+        from antidrift.mouse.drivers.bitmouse import (
+            ATKBitMouseClient,
+            BITMOUSE_ACTION_TO_5B,
+            BITMOUSE_RATE_TO_CODE,
+            bitmouse_checksum,
+            build_bitmouse_packet,
+            validate_safe_bitmouse_packet,
+        )
+        from antidrift.mouse.drivers.common import ATKMouseConfig
+        from antidrift.mouse.drivers.compx import (
+            ATKCompxClient,
+            COMPX_ACTION_TO_TRIPLET,
+            COMPX_RATE_TO_CODE,
+            build_compx_packet,
+            compx_checksum,
+            decode_compx_dpi,
+            encode_compx_dpi,
+            validate_safe_compx_packet,
+        )
+        from antidrift.mouse.mouse_tab import _MouseBatteryPingThread, _MouseReadThread, _MouseWriteThread
+        from antidrift.mouse.registry import list_supported_mouse_models
+        from antidrift.mouse.x8se import X8SEClient, X8SEMouseConfig
+
+        # 1. Zero AST import crossover between Attack Shark X8 SE and ATK driver modules
+        import ast
+
+        def _imported_targets(mod) -> set[str]:
+            tree = ast.parse(Path(mod.__file__).read_text(encoding="utf-8"))
+            targets: set[str] = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    targets.update(alias.name for alias in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    targets.add(node.module)
+            return targets
+
+        self.assertFalse(any("drivers" in t for t in _imported_targets(x8se_mod)))
+        for drv_mod in (common_mod, compx_mod, bitmouse_mod):
+            self.assertFalse(any("x8se" in t for t in _imported_targets(drv_mod)))
+
+        # 2. Sensor DPI math parity checks across COMPX sensors
+        for sensor, dpi in (
+            ("PAW3950Ultra", 1600),
+            ("PAW3950Ultra", 14500),
+            ("PAW3950Ultra", 42000),
+            ("PAW3395", 800),
+            ("PAW3395", 26000),
+            ("PAW3950", 30000),
+            ("CORE26K", 6400),
+            ("PAW3395SE", 3200),
+            ("PAW3395SE", 14000),
+            ("PAW3315", 1600),
+            ("PAW3315", 16000),
+        ):
+            xb, yb, ex = encode_compx_dpi(dpi, dpi, sensor=sensor)
+            dx, dy = decode_compx_dpi(xb, yb, ex, sensor=sensor)
+            self.assertEqual((dx, dy), (dpi, dpi), f"DPI mismatch for {sensor} @ {dpi}")
+
+        # 3. Packet security guards: COMPX & BITMOUSE hard-block dangerous opcodes
+        for bad_cmd in (1, 2, 5, 9, 13, 19):
+            raw = bytearray(17)
+            raw[0] = 0x08
+            raw[1] = bad_cmd
+            raw[16] = compx_checksum(raw[1:16])
+            with self.assertRaises(ValueError):
+                validate_safe_compx_packet(bytes(raw))
+        with self.assertRaises(ValueError):
+            build_compx_packet(7, eeprom_addr=0xFFFF, valid_len=4, data=b"\x01\x02\x03\x04")
+
+        for bad_bm in (19, 24, 128, 130, 131, 144, 185):
+            raw = bytearray(64)
+            raw[0] = 0x08
+            raw[2] = 0x72
+            raw[6] = bad_bm
+            raw[1] = bitmouse_checksum(raw[1:])
+            with self.assertRaises(ValueError):
+                validate_safe_bitmouse_packet(bytes(raw))
+        # MouseCidMid write (cmd=74, operate=1) must be blocked
+        raw_cid = bytearray(64)
+        raw_cid[0] = 0x08
+        raw_cid[2] = 0x72
+        raw_cid[6] = 74
+        raw_cid[8] = 1
+        raw_cid[1] = bitmouse_checksum(raw_cid[1:])
+        with self.assertRaises(ValueError):
+            validate_safe_bitmouse_packet(bytes(raw_cid))
+
+        # Verify COMPX vs BITMOUSE protocol difference in button codes & polling rate codes
+        self.assertEqual(COMPX_ACTION_TO_TRIPLET["left_click"], (1, 1, 0))
+        self.assertEqual(BITMOUSE_ACTION_TO_5B["left_click"], (1, 0, 0, 0, 0))
+        self.assertEqual(COMPX_RATE_TO_CODE[8000], 64)
+        self.assertEqual(BITMOUSE_RATE_TO_CODE[8000], 4)
+
+        # 4. Cross-device hardware isolation on fake sysfs tree
+        bm_model = next(
+            m for m in list_supported_mouse_models() if m.driver_id == "atk_bitmouse" and m.cid_mids
+        )
+        bm_vid, bm_pid = bm_model.vid_pids[0]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "hidraw"
+            # hidraw0: X8SE
+            d0 = root / "hidraw0" / "device"
+            d0.mkdir(parents=True)
+            (d0 / "uevent").write_text("HID_ID=0003:00001D57:0000FA60\nHID_NAME=Attack Shark X8 SE\n", encoding="utf-8")
+            (d0 / "report_descriptor").write_bytes(b"\x06\x00\xff\x09\x01\xa1\x01\x09\x01\x85\xb1\xb1\x02\xc0")
+
+            # hidraw1: ATK F1 PRO (COMPX 0x373B:0x1014, CID/MID = 1,2, UsagePage=0xFF04:2)
+            d1 = root / "hidraw1" / "device"
+            d1.mkdir(parents=True)
+            (d1 / "uevent").write_text("HID_ID=0003:0000373B:00001014\nHID_NAME=ATK F1 PRO\n", encoding="utf-8")
+            (d1 / "report_descriptor").write_bytes(b"\x06\x04\xff\x09\x02\xa1\x01\x81\x02\xc0")
+
+            # hidraw2: BITMOUSE device
+            d2 = root / "hidraw2" / "device"
+            d2.mkdir(parents=True)
+            (d2 / "uevent").write_text(
+                f"HID_ID=0003:{bm_vid:08X}:{bm_pid:08X}\nHID_NAME={bm_model.display_name}\n", encoding="utf-8"
+            )
+            (d2 / "report_descriptor").write_bytes(b"\x06\x05\xff\x09\x01\xa1\x01\x81\x02\xc0")
+
+            # X8SEClient refuses ATK devices; ATK clients refuse X8SE & each other before opening fd
+            with mock.patch("os.open") as m_open, mock.patch("os.access", return_value=True):
+                with self.assertRaises((ValueError, FileNotFoundError)):
+                    X8SEClient("/dev/hidraw1", sysfs_root=root)._open_fd()
+                with self.assertRaises((ValueError, FileNotFoundError)):
+                    ATKCompxClient("atk_compx_atk_f1_pro", "/dev/hidraw0", sysfs_root=root)._open_fd()
+                with self.assertRaises(ValueError):
+                    ATKCompxClient("atk_compx_atk_f1_pro", "/dev/hidraw2", sysfs_root=root)._open_fd()
+                with self.assertRaises(ValueError):
+                    ATKBitMouseClient(bm_model.model_id, "/dev/hidraw0", sysfs_root=root)._open_fd()
+                with self.assertRaises(ValueError):
+                    ATKBitMouseClient(bm_model.model_id, "/dev/hidraw1", sysfs_root=root)._open_fd()
+                m_open.assert_not_called()
+
+            # 5. Mocked COMPX read + CID/MID mismatch trap + write roundtrip
+            compx_eeprom: dict[int, bytearray] = {
+                0: bytearray([COMPX_RATE_TO_CODE[1000], 84, 4, 81, 1, 84, 0, 85, 0, 85]),
+                12: bytearray([15, 15, 0, (85 - 30) & 0xFF, 31, 31, 0, (85 - 62) & 0xFF]),
+                20: bytearray([47, 47, 0, (85 - 94) & 0xFF, 63, 63, 0, (85 - 126) & 0xFF]),
+                28: bytearray([15, 15, 0, 55, 15, 15, 0, 55]),
+                36: bytearray([15, 15, 0, 55, 15, 15, 0, 55]),
+                44: bytearray([255, 0, 0, 86, 0, 255, 0, 86]),
+                52: bytearray([0, 0, 255, 86, 255, 255, 0, 87]),
+                60: bytearray([0, 255, 255, 87, 255, 0, 255, 87]),
+                68: bytearray([255, 64, 0, 22, 255, 255, 255, 88]),
+                76: bytearray([1, 84, 5, 80, 3, 82, 1, 84]),
+                96: bytearray([1, 1, 0, 83, 1, 2, 0, 82]),
+                104: bytearray([1, 4, 0, 80, 1, 8, 0, 76]),
+                112: bytearray([1, 16, 0, 68, 2, 1, 0, 82]),
+                169: bytearray([4, 81, 1, 84, 30, 55, 0, 85, 0, 85]),
+                181: bytearray([1, 84, 30, 55, 1, 84]),
+            }
+            compx_sent: list[bytes] = []
+
+            def make_compx_exchange(cid: int, mid: int):
+                def _fake_exchange(_fd, tx: bytes, _parse, **_kw) -> bytes:
+                    compx_sent.append(tx)
+                    validate_safe_compx_packet(tx)
+                    cmd = tx[1]
+                    addr = (tx[3] << 8) | tx[4]
+                    vlen = tx[5]
+                    rx = bytearray(16)
+                    rx[0] = cmd
+                    rx[1] = 0
+                    rx[2], rx[3], rx[4] = tx[3], tx[4], vlen
+                    if cmd == 3:
+                        rx[5] = 1  # online
+                    elif cmd == 4:
+                        rx[5], rx[6] = 88, 0
+                    elif cmd == 16:
+                        rx[5], rx[6] = cid, mid
+                    elif cmd == 8:
+                        data = compx_eeprom[addr]
+                        rx[5 : 5 + len(data)] = data[:10]
+                    elif cmd == 7:
+                        compx_eeprom[addr] = bytearray(tx[6 : 6 + vlen])
+                    return bytes(rx)
+                return _fake_exchange
+
+            f1_spec = next(m for m in list_supported_mouse_models() if m.model_id == "atk_compx_atk_f1_pro")
+            f1_cid, f1_mid = [int(x) for x in f1_spec.cid_mids[0].split(",")]
+            with (
+                mock.patch("os.access", return_value=True),
+                mock.patch("os.open", return_value=999),
+                mock.patch("os.close"),
+                mock.patch("antidrift.mouse.drivers.common.fcntl.flock"),
+            ):
+                # Mismatched hardware CID,MID must abort before read or write!
+                with mock.patch("antidrift.mouse.drivers.compx.hidraw_exchange", side_effect=make_compx_exchange(99, 99)):
+                    with self.assertRaises(ValueError):
+                        ATKCompxClient("atk_compx_atk_f1_pro", "/dev/hidraw1", sysfs_root=root).read_from_mouse()
+
+                with mock.patch(
+                    "antidrift.mouse.drivers.compx.hidraw_exchange", side_effect=make_compx_exchange(f1_cid, f1_mid)
+                ):
+                    cli_cx = ATKCompxClient("atk_compx_atk_f1_pro", "/dev/hidraw1", sysfs_root=root)
+                    cfg_cx, online_cx, ev_cx = cli_cx.read_from_mouse()
+                    self.assertTrue(online_cx)
+                    self.assertIsNotNone(cfg_cx)
+                    self.assertEqual(ev_cx.value, 88)
+                    self.assertEqual(cfg_cx.polling_rate_hz, 1000)
+
+                    updated_cx = ATKMouseConfig(
+                        dpi_stages=list(cfg_cx.dpi_stages),
+                        dpi_enabled=list(cfg_cx.dpi_enabled),
+                        dpi_colors=list(cfg_cx.dpi_colors),
+                        active_dpi_stage=cfg_cx.active_dpi_stage,
+                        polling_rate_hz=4000,
+                        debounce_ms=2,
+                        sleep_minutes=5,
+                        button_actions=list(cfg_cx.button_actions),
+                        selected_mouse_model="atk_compx_atk_f1_pro",
+                    )
+                    norm_cx, _ = cli_cx.apply_to_mouse(updated_cx, baseline=cfg_cx, verify=True)
+                    self.assertEqual(norm_cx.polling_rate_hz, 4000)
+                    self.assertEqual(compx_eeprom[0][0], COMPX_RATE_TO_CODE[4000])
+
+            # 6. Mocked BITMOUSE read + write roundtrip
+            bm_cid, bm_mid = [int(x) for x in bm_model.cid_mids[0].split(",")]
+            bm_state = {"rate": BITMOUSE_RATE_TO_CODE[1000], "deb": 4}
+            bm_sent: list[bytes] = []
+
+            def fake_bm_exchange(_fd, tx: bytes, _parse, **_kw) -> bytes:
+                bm_sent.append(tx)
+                validate_safe_bitmouse_packet(tx)
+                cmd = tx[6]
+                v = bytearray(64)
+                v[2] = 0
+                v[5] = cmd
+                if cmd in (129, 35):
+                    v[7] = 1
+                elif cmd == 74:
+                    v[8] = bm_cid
+                    v[9:13] = bm_mid.to_bytes(4, "little")
+                elif cmd == 9:
+                    v[9] = bm_state["rate"]
+                    v[18] = bm_state["deb"]
+                elif cmd == 23:
+                    addr = int.from_bytes(tx[8:10], "little")
+                    if addr == 1:
+                        v[10] = 1
+                        v[11] = 4
+                        v[12:14] = (800).to_bytes(2, "little")
+                    elif addr in (82, 92, 102):
+                        # Default left/right/middle/back/forward/dpi
+                        chunk = bytes([1, 0, 0, 0, 0, 1, 0, 1, 0, 0]) if addr == 82 else bytes([1, 0, 2, 0, 0, 1, 0, 3, 0, 0]) if addr == 92 else bytes([1, 0, 4, 0, 0, 10, 0, 0, 0, 0])
+                        v[10:20] = chunk
+                elif cmd == 1:
+                    bm_state["rate"] = tx[8]
+                elif cmd == 22:
+                    bm_state["deb"] = tx[8]
+                elif cmd == 7:
+                    v[7] = 77
+                elif cmd == 15:
+                    v[7] = 0
+                return bytes(v)
+
+            with (
+                mock.patch("os.access", return_value=True),
+                mock.patch("os.open", return_value=999),
+                mock.patch("os.close"),
+                mock.patch("antidrift.mouse.drivers.common.fcntl.flock"),
+                mock.patch("antidrift.mouse.drivers.bitmouse.hidraw_exchange", side_effect=fake_bm_exchange),
+            ):
+                cli_bm = ATKBitMouseClient(bm_model.model_id, "/dev/hidraw2", sysfs_root=root)
+                cfg_bm, on_bm, ev_bm = cli_bm.read_from_mouse()
+                self.assertTrue(on_bm)
+                self.assertEqual(ev_bm.value, 77)
+                up_bm = ATKMouseConfig(
+                    dpi_stages=list(cfg_bm.dpi_stages),
+                    dpi_enabled=list(cfg_bm.dpi_enabled),
+                    dpi_colors=list(cfg_bm.dpi_colors),
+                    active_dpi_stage=cfg_bm.active_dpi_stage,
+                    polling_rate_hz=8000 if 8000 in bm_model.polling_rates else 1000,
+                    debounce_ms=2,
+                    button_actions=list(cfg_bm.button_actions),
+                    selected_mouse_model=bm_model.model_id,
+                )
+                norm_bm, _ = cli_bm.apply_to_mouse(up_bm, baseline=cfg_bm, verify=True)
+                self.assertEqual(bm_state["deb"], 2)
+                if 8000 in bm_model.polling_rates:
+                    self.assertEqual(bm_state["rate"], BITMOUSE_RATE_TO_CODE[8000])
+                    self.assertEqual(norm_bm.polling_rate_hz, 8000)
+
+        # 7. UI Worker thread dispatch strictly routes ATK without touching X8SEClient
+        with (
+            mock.patch("antidrift.mouse.mouse_tab.X8SEClient") as m_x8,
+            mock.patch("antidrift.mouse.mouse_tab.ATKCompxClient") as m_cx,
+            mock.patch("antidrift.mouse.mouse_tab.ATKBitMouseClient") as m_bm,
+        ):
+            m_cx.return_value.read_from_mouse.return_value = (ATKMouseConfig(), True, None)
+            rt_cx = _MouseReadThread("/dev/hidraw1", model_id="atk_compx_atk_f1_pro")
+            rt_cx.run()
+            m_cx.assert_called_once()
+            m_x8.assert_not_called()
+            m_bm.assert_not_called()
+
+            m_cx.reset_mock()
+            m_bm.return_value.query_battery_sync.return_value = None
+            bt_bm = _MouseBatteryPingThread(1000, "/dev/hidraw2", model_id=bm_model.model_id)
+            bt_bm.run()
+            m_bm.assert_called_once()
+            m_x8.assert_not_called()
+            m_cx.assert_not_called()
+
+            m_bm.reset_mock()
+            m_cx.return_value.apply_to_mouse.return_value = (ATKMouseConfig(), None)
+            wt_cx = _MouseWriteThread(X8SEMouseConfig(), hidraw_path="/dev/hidraw1", model_id="atk_compx_atk_f1_pro")
+            wt_cx.run()
+            m_cx.assert_called_once()
+            m_x8.assert_not_called()
+            m_bm.assert_not_called()
+
 
 
 if __name__ == "__main__":

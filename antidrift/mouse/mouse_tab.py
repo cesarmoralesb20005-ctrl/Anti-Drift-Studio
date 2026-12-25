@@ -30,15 +30,22 @@ from PySide6.QtWidgets import (
 
 from .. import theme
 from ..widgets.fit_scroll import FitWidthScrollArea
+from .drivers import (
+    ATKBitMouseClient,
+    ATKCompxClient,
+    ATKMouseConfig,
+)
 from .mouse_2d_widget import Mouse2DWidget
 from .mouse_gunsmith_stage import MouseGunsmithStageWidget
 from .registry import (
     CompatibleMouseMatch,
     MouseCompatibilityScan,
+    MouseModelSpec,
     get_mouse_model_spec,
     scan_mouse_compatibility,
 )
 from .x8se import (
+    DEFAULT_BUTTON_SLOTS_18,
     MOUSE_BUTTON_ACTIONS,
     MOUSE_BUTTON_SLOTS,
     POLLING_RATES_HZ,
@@ -61,9 +68,78 @@ from .x8se import (
     slider_to_dpi,
 )
 
+# Slot mapping between X8 SE 18-slot UI layout and ATK 6-button wire layout:
+#   ATK [0=left, 1=right, 2=center, 3=back(side1), 4=forward(side2), 5=bottom]
+#   UI  [0=left, 1=right, 2=center, 4=back,        5=forward,        3=bottom]
+_ATK_TO_X8_UI_SLOT: tuple[int, ...] = (0, 1, 2, 4, 5, 3)
+
+
+def _cfg_to_atk_config(cfg: X8SEMouseConfig, spec: MouseModelSpec) -> ATKMouseConfig:
+    """Convert UI config state into protocol-neutral ATK config using ONLY semantic action names."""
+    actions = [
+        button_triplet_to_action(cfg.buttons[ui_slot]) if ui_slot < len(cfg.buttons) else "left_click"
+        for ui_slot in _ATK_TO_X8_UI_SLOT
+    ]
+    return ATKMouseConfig(
+        dpi_stages=list(cfg.dpi_stages[:8]),
+        dpi_enabled=list(cfg.dpi_enabled[:8]),
+        dpi_colors=list(cfg.dpi_colors[:8]),
+        active_dpi_stage=cfg.active_dpi_stage,
+        polling_rate_hz=cfg.polling_rate_hz,
+        debounce_ms=cfg.debounce_ms,
+        sleep_minutes=cfg.sleep_minutes,
+        light_mode=cfg.light_mode,
+        light_brightness=cfg.light_brightness,
+        light_color=cfg.light_color,
+        angle_snap=cfg.angle_snap,
+        ripple_control=cfg.ripple_control,
+        button_actions=actions,
+        selected_mouse_model=spec.model_id,
+        mouse_3d_colors=dict(cfg.mouse_3d_colors or {}),
+    ).normalized(max_dpi=spec.max_dpi, allowed_rates=spec.polling_rates)
+
+
+def _atk_config_to_ui_cfg(
+    atk_cfg: ATKMouseConfig,
+    spec: MouseModelSpec,
+    prev_palette: dict[str, str] | None = None,
+) -> X8SEMouseConfig:
+    """Populate UI form container from an ATK config without mutating high DPI/polling rates."""
+    btns = list(DEFAULT_BUTTON_SLOTS_18)
+    for atk_i, ui_slot in enumerate(_ATK_TO_X8_UI_SLOT):
+        act = atk_cfg.button_actions[atk_i] if atk_i < len(atk_cfg.button_actions) else "left_click"
+        btns[ui_slot] = action_to_button_triplet(act, ui_slot)
+    return X8SEMouseConfig(
+        dpi_stages=list(atk_cfg.dpi_stages[:8]),
+        dpi_enabled=list(atk_cfg.dpi_enabled[:8]),
+        dpi_colors=list(atk_cfg.dpi_colors[:8]),
+        active_dpi_stage=atk_cfg.active_dpi_stage,
+        polling_rate_hz=atk_cfg.polling_rate_hz,
+        debounce_ms=atk_cfg.debounce_ms,
+        sleep_minutes=atk_cfg.sleep_minutes,
+        light_mode=atk_cfg.light_mode,
+        light_brightness=atk_cfg.light_brightness,
+        light_color=atk_cfg.light_color,
+        angle_snap=atk_cfg.angle_snap,
+        ripple_control=atk_cfg.ripple_control,
+        buttons=btns,
+        selected_mouse_model=spec.model_id,
+        mouse_3d_colors=dict(prev_palette if prev_palette is not None else atk_cfg.mouse_3d_colors),
+    )
+
+
+def _normalize_cfg_for_spec(cfg: X8SEMouseConfig, spec: MouseModelSpec) -> X8SEMouseConfig:
+    """Normalize config respecting X8 SE strict EEPROM rules vs ATK high-DPI/8K capabilities."""
+    if spec.driver_id == "x8se":
+        return cfg.normalized()
+    norm_atk = _cfg_to_atk_config(cfg, spec)
+    out = _atk_config_to_ui_cfg(norm_atk, spec, prev_palette=cfg.mouse_3d_colors)
+    out.buttons = list((list(cfg.buttons) + list(DEFAULT_BUTTON_SLOTS_18)[len(cfg.buttons) :])[:18])
+    return out
+
 
 class _MouseReadThread(QThread):
-    """Background worker to query X8 SE EEPROM without blocking UI."""
+    """Background worker to read mouse EEPROM via its strictly isolated protocol driver."""
 
     finished_read = Signal(object, bool, object, str)  # cfg, online, event, err
 
@@ -74,22 +150,38 @@ class _MouseReadThread(QThread):
 
     def run(self) -> None:
         try:
-            if self._model_id != "attack_shark_x8_se":
-                raise ValueError(f"BLOQUEO DE SEGURIDAD: el driver X8 SE rechaza modelo '{self._model_id}'.")
-            cli = X8SEClient(self._hidraw_path)
-            cfg, online, ev = cli.read_from_mouse()
-            if online and ev is None:
-                try:
-                    ev = cli.query_battery_via_polling_sync(cfg.polling_rate_hz)
-                except Exception:
-                    pass
-            self.finished_read.emit(cfg, online, ev, "")
+            spec = get_mouse_model_spec(self._model_id)
+            if spec.model_id != self._model_id:
+                raise ValueError(f"BLOQUEO DE SEGURIDAD: modelo '{self._model_id}' no reconocido.")
+            if spec.driver_id == "x8se":
+                if self._model_id != "attack_shark_x8_se":
+                    raise ValueError(f"BLOQUEO DE SEGURIDAD: el driver X8 SE rechaza modelo '{self._model_id}'.")
+                cli = X8SEClient(self._hidraw_path)
+                cfg, online, ev = cli.read_from_mouse()
+                if online and ev is None:
+                    try:
+                        ev = cli.query_battery_via_polling_sync(cfg.polling_rate_hz)
+                    except Exception:
+                        pass
+                self.finished_read.emit(cfg, online, ev, "")
+            elif spec.driver_id == "atk_compx":
+                atk_cli = ATKCompxClient(spec.model_id, self._hidraw_path)
+                atk_cfg, online, ev = atk_cli.read_from_mouse()
+                self.finished_read.emit(atk_cfg, online, ev, "")
+            elif spec.driver_id == "atk_bitmouse":
+                atk_cli = ATKBitMouseClient(spec.model_id, self._hidraw_path)
+                atk_cfg, online, ev = atk_cli.read_from_mouse()
+                self.finished_read.emit(atk_cfg, online, ev, "")
+            else:
+                raise ValueError(
+                    f"BLOQUEO DE SEGURIDAD: el modelo '{self._model_id}' ({spec.driver_id}) no tiene controlador activo."
+                )
         except Exception as exc:
             self.finished_read.emit(None, False, None, str(exc))
 
 
 class _MouseWriteThread(QThread):
-    """Background worker to write modified X8 SE settings over HID Feature Reports."""
+    """Background worker to write mouse settings via the model's strictly isolated protocol driver."""
 
     finished_write = Signal(object, object, str)  # normalized_cfg, event, err
 
@@ -110,19 +202,37 @@ class _MouseWriteThread(QThread):
 
     def run(self) -> None:
         try:
-            if self._model_id != "attack_shark_x8_se":
+            spec = get_mouse_model_spec(self._model_id)
+            if spec.model_id != self._model_id:
                 raise ValueError(f"BLOQUEO DE SEGURIDAD: escritura bloqueada para modelo '{self._model_id}'.")
-            cli = X8SEClient(self._hidraw_path)
-            norm, ev = cli.apply_to_mouse(self._cfg, baseline=self._baseline, verify=True)
-            self.finished_write.emit(norm, ev, "")
+            if spec.driver_id == "x8se":
+                if self._model_id != "attack_shark_x8_se":
+                    raise ValueError(f"BLOQUEO DE SEGURIDAD: escritura bloqueada para modelo '{self._model_id}'.")
+                cli = X8SEClient(self._hidraw_path)
+                norm, ev = cli.apply_to_mouse(self._cfg, baseline=self._baseline, verify=True)
+                self.finished_write.emit(norm, ev, "")
+            elif spec.driver_id == "atk_compx":
+                atk_cli = ATKCompxClient(spec.model_id, self._hidraw_path)
+                atk_cfg = _cfg_to_atk_config(self._cfg, spec)
+                atk_base = _cfg_to_atk_config(self._baseline, spec) if self._baseline is not None else None
+                norm_atk, ev = atk_cli.apply_to_mouse(atk_cfg, baseline=atk_base, verify=True)
+                self.finished_write.emit(norm_atk, ev, "")
+            elif spec.driver_id == "atk_bitmouse":
+                atk_cli = ATKBitMouseClient(spec.model_id, self._hidraw_path)
+                atk_cfg = _cfg_to_atk_config(self._cfg, spec)
+                atk_base = _cfg_to_atk_config(self._baseline, spec) if self._baseline is not None else None
+                norm_atk, ev = atk_cli.apply_to_mouse(atk_cfg, baseline=atk_base, verify=True)
+                self.finished_write.emit(norm_atk, ev, "")
+            else:
+                raise ValueError(f"BLOQUEO DE SEGURIDAD: escritura bloqueada para modelo '{self._model_id}'.")
         except Exception as exc:
             self.finished_write.emit(None, None, str(exc))
 
 
 class _MouseBatteryPingThread(QThread):
-    """Background worker that reads current X8 SE battery via Report 0x03 ACK."""
+    """Background worker that reads current battery via the model's isolated protocol driver."""
 
-    finished_ping = Signal(object, str)  # X8SEInputEvent | None, err
+    finished_ping = Signal(object, str)  # X8SEInputEvent | ATKInputEvent | None, err
 
     def __init__(
         self, current_hz: int, hidraw_path: str | None = None, parent=None, *, model_id: str = "attack_shark_x8_se"
@@ -134,11 +244,23 @@ class _MouseBatteryPingThread(QThread):
 
     def run(self) -> None:
         try:
-            if self._model_id != "attack_shark_x8_se":
+            spec = get_mouse_model_spec(self._model_id)
+            if spec.model_id != self._model_id:
                 raise ValueError(f"BLOQUEO DE SEGURIDAD: lectura de batería bloqueada para '{self._model_id}'.")
-            cli = X8SEClient(self._hidraw_path)
-            ev = cli.query_battery_via_polling_sync(self._hz)
-            self.finished_ping.emit(ev, "")
+            if spec.driver_id == "x8se":
+                if self._model_id != "attack_shark_x8_se":
+                    raise ValueError(f"BLOQUEO DE SEGURIDAD: lectura de batería bloqueada para '{self._model_id}'.")
+                cli = X8SEClient(self._hidraw_path)
+                ev = cli.query_battery_via_polling_sync(self._hz)
+                self.finished_ping.emit(ev, "")
+            elif spec.driver_id == "atk_compx":
+                ev = ATKCompxClient(spec.model_id, self._hidraw_path).query_battery_sync()
+                self.finished_ping.emit(ev, "")
+            elif spec.driver_id == "atk_bitmouse":
+                ev = ATKBitMouseClient(spec.model_id, self._hidraw_path).query_battery_sync()
+                self.finished_ping.emit(ev, "")
+            else:
+                raise ValueError(f"BLOQUEO DE SEGURIDAD: lectura de batería bloqueada para '{self._model_id}'.")
         except Exception as exc:
             self.finished_ping.emit(None, str(exc))
 
@@ -400,9 +522,10 @@ class MouseTabWidget(QWidget):
         rate_row = QHBoxLayout()
         rate_row.setSpacing(6)
         self._rate_btns: dict[int, QPushButton] = {}
-        for hz in POLLING_RATES_HZ:
+        for hz in (125, 250, 500, 1000, 2000, 4000, 8000):
             b = QPushButton(f"{hz} Hz")
             b.setObjectName("MiniPill")
+            b.setVisible(hz in POLLING_RATES_HZ)
             b.clicked.connect(lambda _c=False, rate=hz: self._on_polling_clicked(rate))
             self._rate_btns[hz] = b
             rate_row.addWidget(b)
@@ -597,15 +720,22 @@ class MouseTabWidget(QWidget):
     def _apply_cfg_to_widgets(self) -> None:
         self._loading_ui = True
         try:
-            self._cfg = self._cfg.normalized()
+            self._cfg = _normalize_cfg_for_spec(self._cfg, self._active_model_spec)
+            max_cap = 25000 if self._active_model_spec.driver_id == "x8se" else max(800, int(self._active_model_spec.max_dpi or 26000))
             for idx in range(8):
                 dpi = self._cfg.dpi_stages[idx]
+                self._dpi_spins[idx].setRange(50, max_cap)
                 self._dpi_enables[idx].setChecked(bool(self._cfg.dpi_enabled[idx]))
-                self._dpi_sliders[idx].setValue(dpi_to_slider(dpi))
+                self._dpi_sliders[idx].setValue(dpi_to_slider(min(25000, dpi)))
                 self._dpi_spins[idx].setValue(dpi)
                 self._dpi_radios[idx].setChecked(self._cfg.active_dpi_stage == idx + 1)
 
-            self._deb_slider.setValue(max(2, min(25, self._cfg.debounce_ms // 2)))
+            allowed = tuple(self._active_model_spec.polling_rates or POLLING_RATES_HZ)
+            for hz, btn in self._rate_btns.items():
+                btn.setVisible(hz in allowed)
+            min_step = 2 if self._active_model_spec.driver_id == "x8se" else 0
+            self._deb_slider.setRange(min_step, 25)
+            self._deb_slider.setValue(max(min_step, min(25, self._cfg.debounce_ms // 2)))
             self._deb_val_lbl.setText(f"{self._cfg.debounce_ms} ms")
             self._chk_angle_snap.setChecked(self._cfg.angle_snap)
             self._chk_ripple.setChecked(self._cfg.ripple_control)
@@ -635,7 +765,11 @@ class MouseTabWidget(QWidget):
     def _is_dirty(self) -> bool:
         if self._hw_baseline is None:
             return False
-        return bool(diff_report_packets(self._cfg, self._hw_baseline))
+        if self._active_model_spec.driver_id == "x8se":
+            return bool(diff_report_packets(self._cfg, self._hw_baseline))
+        return _cfg_to_atk_config(self._cfg, self._active_model_spec) != _cfg_to_atk_config(
+            self._hw_baseline, self._active_model_spec
+        )
 
     def _can_control_hardware(self) -> bool:
         spec = self._active_model_spec
@@ -666,8 +800,10 @@ class MouseTabWidget(QWidget):
             self._cfg.selected_mouse_model = spec.model_id
             self._hw_baseline = None
             self._mouse_online = False
+            self._battery_pct = None
             save_x8se_config(self._cfg)
             self.refresh_device_presence()
+            self._apply_cfg_to_widgets()
 
     def refresh_device_presence(self) -> None:
         """Scan sysfs for strictly compatible mice, isolating any incompatible hardware."""
@@ -726,7 +862,7 @@ class MouseTabWidget(QWidget):
                 d_lbl = ", ".join(f"{d.name} ({d.vid_pid} · {d.provider})" for d in scan.detected_dongles)
                 detail_msg = (
                     f"Receptor ATK detectado: {d_lbl}. "
-                    "Selecciona tu modelo ATK para vista previa (driver pendiente — escritura bloqueada por seguridad)."
+                    "Selecciona tu modelo ATK exacto en la lista; antes de grabar se verificará la firma física CID/MID."
                 )
             elif scan.unsupported_mice:
                 blocked = ", ".join(f"{u.name} ({u.vid_pid})" for u in scan.unsupported_mice)
@@ -836,16 +972,20 @@ class MouseTabWidget(QWidget):
         else:
             prev_model = self._active_model_id
             prev_palette = dict(self._cfg.mouse_3d_colors)
-            self._cfg = cfg_obj.normalized()
-            self._cfg.selected_mouse_model = prev_model
-            self._cfg.mouse_3d_colors = prev_palette
-            self._hw_baseline = self._cfg.normalized()
+            if isinstance(cfg_obj, ATKMouseConfig):
+                self._cfg = _atk_config_to_ui_cfg(cfg_obj, self._active_model_spec, prev_palette)
+                self._hw_baseline = _atk_config_to_ui_cfg(cfg_obj, self._active_model_spec, prev_palette)
+            else:
+                self._cfg = cfg_obj.normalized()
+                self._cfg.selected_mouse_model = prev_model
+                self._cfg.mouse_3d_colors = prev_palette
+                self._hw_baseline = self._cfg.normalized()
             save_x8se_config(self._cfg)
             self._apply_cfg_to_widgets()
             self._consume_event(ev_obj)
             self._set_busy(
                 False,
-                f"Sincronizado desde EEPROM · Etapa DPI {self._cfg.active_dpi_stage} "
+                f"Sincronizado desde {self._active_model_spec.short_name} · Etapa DPI {self._cfg.active_dpi_stage} "
                 f"({self._cfg.dpi_stages[self._cfg.active_dpi_stage - 1]} DPI) · {self._cfg.polling_rate_hz} Hz.",
             )
         self._update_status_badges()
@@ -871,7 +1011,7 @@ class MouseTabWidget(QWidget):
             box = QMessageBox(self)
             box.setIcon(QMessageBox.Icon.Question)
             box.setWindowTitle("Sincronizar antes de grabar")
-            box.setText("Aún no se ha leído la memoria actual del Attack Shark X8 SE.")
+            box.setText(f"Aún no se ha leído la memoria actual de {self._active_model_spec.display_name}.")
             box.setInformativeText(
                 "Para evitar sobrescribir ajustes que tenías en el ratón con valores locales previos, "
                 "se recomienda leer primero la configuración desde la EEPROM."
@@ -888,17 +1028,25 @@ class MouseTabWidget(QWidget):
             if clicked is not btn_force:
                 return
 
-        changed = diff_report_packets(self._cfg, self._hw_baseline)
-        if self._hw_baseline is not None and not changed:
+        is_x8 = self._active_model_spec.driver_id == "x8se"
+        if is_x8:
+            changed = diff_report_packets(self._cfg, self._hw_baseline)
+            has_changes = bool(changed)
+            n_blocks = len(changed)
+        else:
+            has_changes = self._hw_baseline is None or self._is_dirty()
+            n_blocks = 1
+
+        if self._hw_baseline is not None and not has_changes:
             save_x8se_config(self._cfg)
             self._detail_lbl.setText("Sin cambios pendientes respecto a la EEPROM del ratón (0 escrituras).")
             return
 
         save_x8se_config(self._cfg)
-        n_rep = len(changed)
         self._set_busy(
             True,
-            f"Grabando {n_rep} bloque(s) modificado(s) y verificando EEPROM del X8 SE...",
+            f"Grabando configuración verificada y verificando EEPROM de {self._active_model_spec.short_name}"
+            + (f" ({n_blocks} bloque(s))..." if is_x8 else "..."),
         )
         target_path = self._matched_compat.hidraw_path if self._matched_compat is not None else self._device_info.hidraw_path
         w = _MouseWriteThread(self._cfg, self._hw_baseline, target_path, self, model_id=self._active_model_id)
@@ -911,8 +1059,13 @@ class MouseTabWidget(QWidget):
             self._set_busy(False, f"Error grabando configuración: {err}")
         else:
             if norm_obj is not None:
-                self._cfg = norm_obj
-                self._hw_baseline = norm_obj.normalized()
+                prev_palette = dict(self._cfg.mouse_3d_colors)
+                if isinstance(norm_obj, ATKMouseConfig):
+                    self._cfg = _atk_config_to_ui_cfg(norm_obj, self._active_model_spec, prev_palette)
+                    self._hw_baseline = _atk_config_to_ui_cfg(norm_obj, self._active_model_spec, prev_palette)
+                else:
+                    self._cfg = norm_obj
+                    self._hw_baseline = norm_obj.normalized()
                 save_x8se_config(self._cfg)
             self._mouse_online = True if self._hw_baseline is not None else (ev_obj is not None or self._mouse_online)
             self._consume_event(ev_obj)
@@ -955,7 +1108,7 @@ class MouseTabWidget(QWidget):
         self._update_status_badges()
 
     def _commit_cfg_change(self) -> None:
-        self._cfg = self._cfg.normalized()
+        self._cfg = _normalize_cfg_for_spec(self._cfg, self._active_model_spec)
         save_x8se_config(self._cfg)
         if hasattr(self, "_gunsmith"):
             self._gunsmith.set_config(self._cfg, dirty=self._is_dirty())
@@ -969,12 +1122,18 @@ class MouseTabWidget(QWidget):
         self._detail_lbl.setText("Valores de fábrica cargados. Pulsa 'Aplicar al mouse' para grabarlos.")
 
     def _on_install_udev_rule(self) -> None:
+        full_udev = (
+            UDEV_RULE_CONTENT.rstrip()
+            + "\n# Anti-Drift Studio: acceso de usuario a ratones ATK COMPX/BITMOUSE (hidraw)\n"
+            + 'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="373b", MODE="0660", TAG+="uaccess"\n'
+            + 'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3554", MODE="0660", TAG+="uaccess"\n'
+        )
         cmd = [
             "pkexec",
             "bash",
             "-c",
             (
-                f"cat > {UDEV_RULE_PATH} <<'EOF'\n{UDEV_RULE_CONTENT}EOF\n"
+                f"cat > {UDEV_RULE_PATH} <<'EOF'\n{full_udev}EOF\n"
                 f"chmod 0644 {UDEV_RULE_PATH} && udevadm control --reload-rules && udevadm trigger --subsystem-match=hidraw"
             ),
         ]
@@ -1008,7 +1167,11 @@ class MouseTabWidget(QWidget):
         self._apply_cfg_to_widgets()
 
     def _on_gs_dpi_value(self, idx: int, dv: int) -> None:
-        self._cfg.dpi_stages[idx] = clamp_dpi(dv)
+        if self._active_model_spec.driver_id == "x8se":
+            self._cfg.dpi_stages[idx] = clamp_dpi(dv)
+        else:
+            cap = max(800, int(self._active_model_spec.max_dpi or 26000))
+            self._cfg.dpi_stages[idx] = max(50, min(cap, int(dv)))
         self._commit_cfg_change()
         self._apply_cfg_to_widgets()
 
@@ -1018,7 +1181,8 @@ class MouseTabWidget(QWidget):
         self._apply_cfg_to_widgets()
 
     def _on_gs_debounce_step(self, raw_step: int) -> None:
-        self._cfg.debounce_ms = max(4, min(50, int(raw_step) * 2))
+        min_ms = 4 if self._active_model_spec.driver_id == "x8se" else 0
+        self._cfg.debounce_ms = max(min_ms, min(50, int(raw_step) * 2))
         self._commit_cfg_change()
         self._apply_cfg_to_widgets()
 
@@ -1093,10 +1257,14 @@ class MouseTabWidget(QWidget):
     def _on_dpi_spin_changed(self, idx: int, dv: int) -> None:
         if self._loading_ui:
             return
-        dpi = clamp_dpi(dv)
+        if self._active_model_spec.driver_id == "x8se":
+            dpi = clamp_dpi(dv)
+        else:
+            cap = max(800, int(self._active_model_spec.max_dpi or 26000))
+            dpi = max(50, min(cap, int(dv)))
         self._cfg.dpi_stages[idx] = dpi
         self._loading_ui = True
-        self._dpi_sliders[idx].setValue(dpi_to_slider(dpi))
+        self._dpi_sliders[idx].setValue(dpi_to_slider(min(25000, dpi)))
         self._loading_ui = False
         self._commit_cfg_change()
 
@@ -1121,7 +1289,8 @@ class MouseTabWidget(QWidget):
     def _on_debounce_changed(self, raw_step: int) -> None:
         if self._loading_ui:
             return
-        self._cfg.debounce_ms = max(4, min(50, int(raw_step) * 2))
+        min_ms = 4 if self._active_model_spec.driver_id == "x8se" else 0
+        self._cfg.debounce_ms = max(min_ms, min(50, int(raw_step) * 2))
         self._deb_val_lbl.setText(f"{self._cfg.debounce_ms} ms")
         self._commit_cfg_change()
 

@@ -169,6 +169,11 @@ def _load_atk_catalog_data() -> tuple[
         nl = bool(item.get("is_nearlink", False))
         sens_lbl = "/".join(sensors) if sensors else "NearLink 8K"
         rates = (125, 250, 500, 1000, 2000, 4000, 8000) if max_dpi >= 26000 or nl else (125, 250, 500, 1000)
+        driver_id = str(item.get("driver_id", f"atk_{provider.lower()}"))
+        has_native_driver = driver_id in ("atk_compx", "atk_bitmouse")
+        status_note = (
+            "Driver nativo ATK aislado" if has_native_driver else "Catálogo ATK (driver en espera — solo lectura/vista previa)"
+        )
         specs.append(
             MouseModelSpec(
                 model_id=str(item["model_id"]),
@@ -179,13 +184,10 @@ def _load_atk_catalog_data() -> tuple[
                 max_dpi=max_dpi,
                 polling_rates=rates,
                 mesh_qml="",
-                tagline=(
-                    f"{sens_lbl} · {max_dpi:,} DPI · {provider} (0x{up:04X}:{us}) · "
-                    "Catálogo ATK (driver en espera — solo lectura/vista previa)"
-                ).replace(",", " "),
+                tagline=(f"{sens_lbl} · {max_dpi:,} DPI · {provider} (0x{up:04X}:{us}) · {status_note}").replace(",", " "),
                 preview_preset="Stealth Matte",
-                supports_native_control=False,
-                driver_id=str(item.get("driver_id", f"atk_{provider.lower()}")),
+                supports_native_control=has_native_driver,
+                driver_id=driver_id,
                 usage_page=up,
                 usage=us,
                 sensors=sensors,
@@ -488,15 +490,23 @@ def verify_write_target_safety(
     model_id: str,
     hidraw_path: str,
     sysfs_root: Path | None = None,
+    *,
+    expected_driver_id: str | None = None,
 ) -> CompatibleMouseMatch:
     """Strictly verify at I/O time that ``hidraw_path`` belongs to a verified, controllable ``model_id``.
 
     Refuses with ``ValueError`` before opening/writing if the device does not match both
-    the exact VID/PID tuple and the vendor Feature Report descriptor of ``model_id``.
+    the exact VID/PID tuple and the vendor Feature Report descriptor of ``model_id``,
+    or if ``expected_driver_id`` does not match the model's isolated protocol driver.
     """
     spec = _MODELS_BY_ID.get(model_id)
     if spec is None or not spec.supports_native_control:
         raise ValueError(f"BLOQUEO DE SEGURIDAD: el modelo '{model_id}' no tiene controlador nativo verificado.")
+    if expected_driver_id is not None and spec.driver_id != expected_driver_id:
+        raise ValueError(
+            f"BLOQUEO DE SEGURIDAD: el driver '{expected_driver_id}' no puede controlar "
+            f"{spec.display_name} (driver '{spec.driver_id}')."
+        )
 
     dev_name = os.path.basename(hidraw_path)
     root = sysfs_root or Path("/sys/class/hidraw")
@@ -508,6 +518,14 @@ def verify_write_target_safety(
         )
 
     vid, pid, name, phys, uniq, rdesc = parsed
+    if expected_driver_id == "x8se" and vid in (0x373B, 0x3554):
+        raise ValueError(
+            f"BLOQUEO DE SEGURIDAD: el driver Attack Shark X8 SE rechazó el Vendor ID ATK ({vid:04X}:{pid:04X})."
+        )
+    if expected_driver_id and expected_driver_id.startswith("atk_") and vid == 0x1D57:
+        raise ValueError(
+            f"BLOQUEO DE SEGURIDAD: el driver ATK rechazó el dispositivo Attack Shark/Compx-2.4G ({vid:04X}:{pid:04X})."
+        )
     if (vid, pid) in BLOCKED_BOOTLOADER_VID_PIDS:
         raise ValueError(
             f"BLOQUEO DE SEGURIDAD: {hidraw_path} ({vid:04X}:{pid:04X}) está en modo Bootloader/DFU."

@@ -535,7 +535,8 @@ class MouseGunsmithStageWidget(QWidget):
         dl = QVBoxLayout(p_dpi)
         dl.setContentsMargins(0, 2, 0, 2)
         dl.setSpacing(6)
-        dl.addWidget(QLabel("Etapas DPI (50 – 25 000 DPI):"))
+        self._dpi_title_lbl = QLabel("Etapas DPI (50 – 25 000 DPI):")
+        dl.addWidget(self._dpi_title_lbl)
         self._dpi_stage_group = QButtonGroup(self)
         self._dpi_radios: list[QRadioButton] = []
         self._dpi_enables: list[QCheckBox] = []
@@ -611,18 +612,22 @@ class MouseGunsmithStageWidget(QWidget):
         pl.setContentsMargins(0, 2, 0, 2)
         pl.setSpacing(10)
         pl.addWidget(QLabel("Frecuencia de sondeo USB / 2.4 GHz:"))
-        rate_row = QHBoxLayout()
+        rate_grid = QGridLayout()
+        rate_grid.setSpacing(5)
         self._rate_btns: dict[int, QPushButton] = {}
-        for hz in POLLING_RATES_HZ:
+        all_rates = (125, 250, 500, 1000, 2000, 4000, 8000)
+        for idx, hz in enumerate(all_rates):
             b = self._reg_pill(QPushButton(f"{hz} Hz"))
             b.setCheckable(True)
             b.clicked.connect(lambda _c=False, r=hz: (not self._syncing_ui) and self.polling_rate_selected.emit(r))
+            b.setVisible(hz in POLLING_RATES_HZ)
             self._rate_btns[hz] = b
-            rate_row.addWidget(b)
-        pl.addLayout(rate_row)
+            rate_grid.addWidget(b, idx // 4, idx % 4)
+        pl.addLayout(rate_grid)
 
         deb_row = QHBoxLayout()
-        deb_row.addWidget(QLabel("Debounce (4–50 ms):"))
+        self._deb_title_lbl = QLabel("Debounce (4–50 ms):")
+        deb_row.addWidget(self._deb_title_lbl)
         self._deb_lbl = QLabel("8 ms")
         deb_row.addStretch(1)
         deb_row.addWidget(self._deb_lbl)
@@ -830,6 +835,20 @@ class MouseGunsmithStageWidget(QWidget):
         if detail_text:
             self._detail_lbl.setText(detail_text)
 
+        max_dpi_val = max(25000, int(spec.max_dpi or 25000))
+        self._dpi_title_lbl.setText(f"Etapas DPI (50 – {max_dpi_val:,} DPI):".replace(",", " "))
+        for sp in self._dpi_spins:
+            sp.setRange(50, max_dpi_val)
+        allowed_rates = tuple(spec.polling_rates or POLLING_RATES_HZ)
+        for hz, btn in self._rate_btns.items():
+            btn.setVisible(hz in allowed_rates)
+        if spec.driver_id == "x8se":
+            self._deb_slider.setRange(2, 25)
+            self._deb_title_lbl.setText("Debounce (4–50 ms):")
+        else:
+            self._deb_slider.setRange(0, 25)
+            self._deb_title_lbl.setText("Debounce (0–50 ms):")
+
         can_rw = bool(matched and matched.has_permission and matched.is_feature_interface and spec.supports_native_control)
         self._btn_read.setEnabled(can_rw and not busy)
         self._btn_apply.setEnabled(can_rw and not busy)
@@ -855,7 +874,7 @@ class MouseGunsmithStageWidget(QWidget):
         notes: list[str] = []
         if scan.detected_dongles:
             d_names = ", ".join(f"{d.name} ({d.vid_pid} · {d.provider})" for d in scan.detected_dongles)
-            notes.append(f"Receptor inalámbrico ATK detectado (solo vista previa, driver en espera): {d_names}")
+            notes.append(f"Receptor ATK detectado (verificación física CID/MID obligatoria antes de escribir): {d_names}")
         if scan.unsupported_mice:
             names = ", ".join(f"{u.name} ({u.vid_pid})" for u in scan.unsupported_mice)
             notes.append(f"Ratones detectados pero bloqueados por incompatibilidad: {names}")
@@ -884,7 +903,17 @@ class MouseGunsmithStageWidget(QWidget):
         self.view2d.set_callout_lines_visible(not show)
 
     def set_config(self, cfg: X8SEMouseConfig, *, dirty: bool = False) -> None:
-        self._cfg = cfg.normalized()
+        if self._active_spec.driver_id == "x8se":
+            self._cfg = cfg.normalized()
+        else:
+            max_cap = max(800, int(self._active_spec.max_dpi or 26000))
+            rates = tuple(self._active_spec.polling_rates or (125, 250, 500, 1000))
+            base = cfg.normalized()
+            base.dpi_stages = [max(50, min(max_cap, int(d))) for d in list(cfg.dpi_stages)[:8]]
+            if int(cfg.polling_rate_hz) in rates:
+                base.polling_rate_hz = int(cfg.polling_rate_hz)
+            base.debounce_ms = max(0, min(50, int(cfg.debounce_ms)))
+            self._cfg = base
         self._dirty = bool(dirty)
         self._sync_ui_from_config()
         self._sync_3d_state()
@@ -894,16 +923,18 @@ class MouseGunsmithStageWidget(QWidget):
         try:
             cfg = self._cfg
             bdr = theme.color("border_hover")
+            max_cap = 25000 if self._active_spec.driver_id == "x8se" else max(800, int(self._active_spec.max_dpi or 26000))
             for idx in range(8):
                 self._dpi_radios[idx].setChecked(cfg.active_dpi_stage == idx + 1)
                 self._dpi_enables[idx].setChecked(bool(cfg.dpi_enabled[idx]))
-                self._dpi_spins[idx].setValue(clamp_dpi(cfg.dpi_stages[idx]))
+                dv = clamp_dpi(cfg.dpi_stages[idx]) if self._active_spec.driver_id == "x8se" else max(50, min(max_cap, int(cfg.dpi_stages[idx])))
+                self._dpi_spins[idx].setValue(dv)
                 r, g, b = cfg.dpi_colors[idx]
                 self._dpi_color_btns[idx].setStyleSheet(
                     f"QPushButton {{ background: rgb({r},{g},{b}); border: 1px solid {bdr}; border-radius: 5px; }}"
                 )
             act_dpi = cfg.dpi_stages[max(0, min(7, cfg.active_dpi_stage - 1))]
-            self._active_dpi_slider.setValue(dpi_to_slider(act_dpi))
+            self._active_dpi_slider.setValue(dpi_to_slider(min(25000, act_dpi)))
 
             for slot_idx, _label in MOUSE_BUTTON_SLOTS:
                 act = button_triplet_to_action(cfg.buttons[slot_idx])
@@ -914,7 +945,8 @@ class MouseGunsmithStageWidget(QWidget):
             for hz, btn in self._rate_btns.items():
                 btn.setChecked(hz == cfg.polling_rate_hz)
 
-            deb_step = max(2, min(25, cfg.debounce_ms // 2))
+            min_step = 2 if self._active_spec.driver_id == "x8se" else 0
+            deb_step = max(min_step, min(25, cfg.debounce_ms // 2))
             self._deb_slider.setValue(deb_step)
             self._deb_lbl.setText(f"{cfg.debounce_ms} ms")
 
