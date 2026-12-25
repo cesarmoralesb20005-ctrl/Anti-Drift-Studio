@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
+import shutil
 import tempfile
 import unittest
 from unittest import mock
@@ -4090,12 +4092,49 @@ class AttackSharkX8SETests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_write_target_safety(pending_model.model_id, "/dev/hidraw0", sysfs_root=root)
 
-        # Searchable compatibility selector works smoothly for 183 models
+            # ATK wireless dongle matching: BitMouse model binds to its matching BitMouse dongle on hidraw1,
+            # while COMPX and X8 SE remain strictly rejected on that dongle endpoint.
+            bm_dongle_model = next(m for m in models if m.driver_id == "atk_bitmouse" and m.supports_native_control)
+            with mock.patch("os.access", return_value=True):
+                scan_with_perm = scan_mouse_compatibility(sysfs_root=root)
+                bm_match = scan_with_perm.primary_for_model(bm_dongle_model.model_id)
+                self.assertIsNotNone(bm_match)
+                self.assertEqual(bm_match.hidraw_path, "/dev/hidraw1")
+                self.assertIsNone(scan_with_perm.primary_for_model("atk_compx_atk_y9_ultimate"))
+                ok_dongle = verify_write_target_safety(
+                    bm_dongle_model.model_id,
+                    "/dev/hidraw1",
+                    sysfs_root=root,
+                    expected_driver_id="atk_bitmouse",
+                )
+                self.assertEqual(ok_dongle.hidraw_path, "/dev/hidraw1")
+                with self.assertRaises(ValueError):
+                    verify_write_target_safety(
+                        "atk_compx_atk_f1_pro",
+                        "/dev/hidraw1",
+                        sysfs_root=root,
+                        expected_driver_id="atk_compx",
+                    )
+                with self.assertRaises(ValueError):
+                    verify_write_target_safety(
+                        "attack_shark_x8_se",
+                        "/dev/hidraw1",
+                        sysfs_root=root,
+                        expected_driver_id="x8se",
+                    )
+
+        # Searchable compatibility selector & compact model popover work smoothly for 183 models
         _app = QApplication.instance() or QApplication([])
         stage = MouseGunsmithStageWidget(Mouse2DWidget(gunsmith_mode=True))
         stage._cm_search.setText("VXE R1 PRO")
         _app.processEvents()
         self.assertGreater(stage._cm_list_lay.count(), 1)
+        self.assertLessEqual(stage._model_popover.width(), 460)
+        self.assertLessEqual(stage._model_popover.height(), 480)
+        stage._set_model_popover_filter("compx")
+        stage._mp_search.setText("F1 PRO")
+        _app.processEvents()
+        self.assertGreater(stage._mp_list.count(), 0)
         stage.close()
 
         # Selecting an incorrect/non-matching model in UI keeps hardware writes 100% locked
@@ -4452,6 +4491,415 @@ class AttackSharkX8SETests(unittest.TestCase):
             m_x8.assert_not_called()
             m_bm.assert_not_called()
 
+
+class TestMouseTelemetryPrivacyAndHybrid(unittest.TestCase):
+    def test_opt_in_disabled_by_default_and_pii_stripped(self) -> None:
+        from antidrift.mouse.telemetry import (
+            MouseTelemetryConfig,
+            collect_anonymous_mouse_diagnostics,
+            load_telemetry_config,
+            save_telemetry_config,
+            unseen_auto_telemetry_devices,
+        )
+
+        tmp = Path(tempfile.mkdtemp(prefix="antidrift_tlm_"))
+        try:
+            cfg_path = tmp / "telemetry.json"
+            # Missing config defaults strictly to enabled=False
+            cfg0 = load_telemetry_config(cfg_path)
+            self.assertFalse(cfg0.enabled)
+            self.assertEqual(cfg0.relay_url, "")
+            self.assertEqual(cfg0.sent_signatures, {})
+
+            # Fake sysfs with sensitive HID_UNIQ, HID_PHYS, and PII in HID_NAME
+            sysfs = tmp / "sysfs"
+            d0 = sysfs / "hidraw0" / "device"
+            d0.mkdir(parents=True)
+            # Generic Desktop Mouse (0x01:0x02) + Feature report 0x85 0x09 (unknown 0xFF99 vendor mouse)
+            rdesc = bytes.fromhex("05010902a101850181020699ff09018509b102c0")
+            (d0 / "report_descriptor").write_bytes(rdesc)
+            (d0 / "uevent").write_text(
+                "HID_ID=0003:00001234:0000ABCD\n"
+                "HID_NAME=SuperMouse user@secret.com AA:BB:CC:DD:EE:FF /home/secretuser/mouse\n"
+                "HID_PHYS=usb-0000:08:00.3-2.1/input0\n"
+                "HID_UNIQ=SECRET-SERIAL-9988776655\n",
+                encoding="utf-8",
+            )
+
+            report = collect_anonymous_mouse_diagnostics(sysfs_root=sysfs, allow_safe_hw_probe=False)
+            raw_json = json.dumps(report)
+            self.assertNotIn("SECRET-SERIAL-9988776655", raw_json)
+            self.assertNotIn("0000:08:00.3", raw_json)
+            self.assertNotIn("hidraw0", raw_json)
+            self.assertNotIn("user@secret.com", raw_json)
+            self.assertNotIn("AA:BB:CC:DD:EE:FF", raw_json)
+            self.assertNotIn("/home/secretuser", raw_json)
+
+            self.assertEqual(len(report["devices"]), 1)
+            dev = report["devices"][0]
+            self.assertEqual(dev["vid_pid"], "1234:ABCD")
+            self.assertEqual(dev["classification"], "unsupported_mouse")
+            self.assertEqual(dev["interfaces"][0]["report_ids"]["input"], [1])
+            self.assertEqual(dev["interfaces"][0]["report_ids"]["feature"], [9])
+
+            # Deduplication cache check
+            unseen = unseen_auto_telemetry_devices(report, cfg0)
+            self.assertEqual(len(unseen), 1)
+            cfg0.sent_signatures[dev["signature"]] = "relay@2026-12-25T00:00:00Z"
+            save_telemetry_config(cfg0, cfg_path)
+            cfg_loaded = load_telemetry_config(cfg_path)
+            self.assertEqual(unseen_auto_telemetry_devices(report, cfg_loaded), [])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_hybrid_relay_post_and_github_issue_fallback(self) -> None:
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import threading
+        from antidrift.mouse.telemetry import (
+            MouseTelemetryConfig,
+            build_github_issue_url,
+            submit_report_hybrid,
+        )
+
+        received_bodies: list[dict] = []
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                ln = int(self.headers.get("Content-Length", "0"))
+                received_bodies.append(json.loads(self.rfile.read(ln).decode("utf-8")))
+                self.send_response(201)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(
+                    json.dumps({"ok": True, "issue_url": "https://github.com/cesarmoralesb20005-ctrl/Anti-Drift-Studio/issues/999"}).encode("utf-8")
+                )
+
+            def log_message(self, *_args):
+                pass
+
+        report = {
+            "schema_version": 1,
+            "app_commit": "abc123",
+            "devices": [
+                {
+                    "vid_pid": "1234:ABCD",
+                    "hid_name": "Test Unknown Mouse",
+                    "classification": "unsupported_mouse",
+                    "matched_models": [],
+                    "matched_drivers": [],
+                    "hw_probe": {},
+                    "interfaces": [
+                        {
+                            "is_boot_mouse": True,
+                            "usage_pairs": ["0x0001:0x0002"],
+                            "report_ids": {"input": [1], "output": [], "feature": []},
+                            "rdesc_len": 10,
+                            "rdesc_sha16": "0123456789abcdef",
+                            "rdesc_hex": "05010902",
+                            "rdesc_truncated": False,
+                        }
+                    ],
+                    "signature": "1234:abcd:0123456789ab",
+                }
+            ],
+        }
+
+        # 1. Without relay URL -> falls back cleanly to pre-filled GitHub Issue URL
+        no_relay = submit_report_hybrid(report, MouseTelemetryConfig(enabled=True, relay_url=""))
+        self.assertTrue(no_relay.ok)
+        self.assertEqual(no_relay.method, "github_issue_url")
+        self.assertIn("https://github.com/cesarmoralesb20005-ctrl/Anti-Drift-Studio/issues/new?", no_relay.issue_url)
+        self.assertIn("1234%3AABCD", no_relay.issue_url)
+
+        # Background auto-send with allow_issue_url_fallback=False must NOT emit a browser URL
+        auto_no_relay = submit_report_hybrid(
+            report,
+            MouseTelemetryConfig(enabled=True, relay_url=""),
+            allow_issue_url_fallback=False,
+        )
+        self.assertFalse(auto_no_relay.ok)
+
+        # 2. With Relay server -> posts clean JSON and receives issue URL
+        srv = HTTPServer(("127.0.0.1", 0), _Handler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            res = submit_report_hybrid(
+                report,
+                MouseTelemetryConfig(enabled=True, relay_url=f"http://127.0.0.1:{port}"),
+            )
+            self.assertTrue(res.ok)
+            self.assertEqual(res.method, "relay")
+            self.assertEqual(res.issue_url, "https://github.com/cesarmoralesb20005-ctrl/Anti-Drift-Studio/issues/999")
+            self.assertEqual(len(received_bodies), 1)
+            self.assertEqual(received_bodies[0]["devices"][0]["vid_pid"], "1234:ABCD")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        url_direct = build_github_issue_url(report)
+        self.assertIn("labels=mouse-telemetry", url_direct)
+
+    def test_ui_telemetry_dialog_defaults_off_and_safe_probe_guard(self) -> None:
+        from antidrift.mouse.mouse_tab import MouseTabWidget
+        from antidrift.mouse.telemetry import collect_anonymous_mouse_diagnostics
+        from antidrift.mouse.telemetry_dialog import MouseTelemetryDialog
+
+        app = QApplication.instance() or QApplication([])
+        tmp = Path(tempfile.mkdtemp(prefix="antidrift_tlm_ui_"))
+        try:
+            # Mocked sysfs with bootloader VID:PID (3554:F40C) and unknown mouse: probe MUST NOT be called
+            sysfs = tmp / "sysfs"
+            d_boot = sysfs / "hidraw0" / "device"
+            d_boot.mkdir(parents=True)
+            (d_boot / "report_descriptor").write_bytes(bytes.fromhex("0602ff0902a1018508b102c0"))
+            (d_boot / "uevent").write_text("HID_ID=0003:00003554:0000F40C\nHID_NAME=Bootloader\n", encoding="utf-8")
+
+            with (
+                mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(tmp)}),
+                mock.patch("antidrift.mouse.telemetry._probe_safe_readonly_identity") as m_probe,
+                mock.patch("antidrift.mouse.telemetry.Path.exists", return_value=True),
+            ):
+                rep = collect_anonymous_mouse_diagnostics(sysfs_root=sysfs, allow_safe_hw_probe=True)
+                m_probe.assert_not_called()
+                self.assertEqual(rep["devices"][0]["classification"], "bootloader_blocked")
+
+            with (
+                mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(tmp)}),
+                mock.patch("antidrift.mouse.telemetry_dialog.collect_anonymous_mouse_diagnostics", return_value={"schema_version": 1, "app_commit": "t", "devices": []}),
+            ):
+                tab = MouseTabWidget(start_background=False)
+                self.assertFalse(tab._telemetry_cfg.enabled)
+                self.assertEqual(tab._btn_telemetry_2d.text(), "Telemetría: OFF")
+                self.assertEqual(tab._gunsmith._btn_telemetry.text(), "Telemetría: OFF")
+
+                dlg = MouseTelemetryDialog(tab)
+                self.assertFalse(dlg._chk_optin.isChecked())
+                dlg._chk_optin.setChecked(True)
+                app.processEvents()
+                self.assertTrue((tmp / "xbox-antidrift-telemetry.json").exists())
+                saved = json.loads((tmp / "xbox-antidrift-telemetry.json").read_text(encoding="utf-8"))
+                self.assertTrue(saved["enabled"])
+                dlg.close()
+                tab.shutdown()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestMouseProfilesAndLayoutCleanup(unittest.TestCase):
+    def test_strict_profile_sanitization_and_model_clamping(self) -> None:
+        from antidrift.mouse.profiles import (
+            MouseProfileStore,
+            load_mouse_profile_store,
+            save_mouse_profile_store,
+        )
+        from antidrift.mouse.registry import get_mouse_model_spec
+        from antidrift.mouse.x8se import LEFT_CLICK_TRIPLET, X8SEMouseConfig, load_x8se_config
+
+        tmp = Path(tempfile.mkdtemp(prefix="antidrift_mprof_"))
+        try:
+            pfile = tmp / "mouse_profiles.json"
+            # Manually corrupted / dangerous values in JSON must clamp strictly without crashing
+            pfile.write_text(
+                json.dumps(
+                    {
+                        "active_id": "loco",
+                        "profiles": [
+                            {
+                                "id": "loco",
+                                "name": "Perfil Corrupto",
+                                "dpi_stages": ["abc", -500, 9999999, True, None, 1600, 800, 800],
+                                "dpi_enabled": [False, False, False, False, False, False, False, False],
+                                "active_dpi_stage": 99,
+                                "polling_rate_hz": 123456,
+                                "debounce_ms": -50,
+                                "sleep_minutes": 999,
+                                "light_mode": 42,
+                                "light_brightness": 0,
+                                "angle_snap": "not_bool",
+                                "button_actions": ["disabled", "disabled", "hacker_cmd", "back", "forward", "dpi_loop"],
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            store = load_mouse_profile_store(pfile)
+            prof = store.active_profile()
+            self.assertEqual(prof.dpi_stages[0], 800)  # fallback for "abc"
+            self.assertEqual(prof.dpi_stages[1], 50)   # clamped min
+            self.assertEqual(prof.dpi_stages[2], 60000)
+            self.assertTrue(any(prof.dpi_enabled[:6]))
+            self.assertEqual(prof.active_dpi_stage, 8)
+            self.assertEqual(prof.polling_rate_hz, 1000)
+            self.assertEqual(prof.debounce_ms, 0)
+            self.assertEqual(prof.sleep_minutes, 60)
+            self.assertEqual(prof.light_mode, 11)
+            self.assertEqual(prof.light_brightness, 1)
+            self.assertFalse(prof.angle_snap)
+            self.assertIn("left_click", prof.button_actions)
+
+            # Applying high-rate profile to 1K X8 SE clamps rate to 1000 Hz and max DPI to 25000
+            x8_spec = get_mouse_model_spec("attack_shark_x8_se")
+            x8_cfg = prof.to_x8se_config(x8_spec, X8SEMouseConfig())
+            self.assertEqual(x8_cfg.polling_rate_hz, 1000)
+            self.assertLessEqual(max(x8_cfg.dpi_stages), 25000)
+            self.assertGreaterEqual(x8_cfg.debounce_ms, 4)
+            self.assertEqual(x8_cfg.buttons[0], LEFT_CLICK_TRIPLET)
+
+            # Hand-corrupted x8se config JSON also stays safe
+            x8file = tmp / "xbox-antidrift-x8se.json"
+            x8file.write_text(
+                json.dumps({"polling_rate_hz": "loco", "dpi_stages": ["nan", 999999], "buttons": [[9, 9, 9]]}),
+                encoding="utf-8",
+            )
+            loaded_x8 = load_x8se_config(x8file)
+            self.assertEqual(loaded_x8.polling_rate_hz, 1000)
+            self.assertEqual(loaded_x8.buttons[0], LEFT_CLICK_TRIPLET)
+            self.assertLessEqual(max(loaded_x8.dpi_stages), 25000)
+
+            # Create & delete custom profile persistence
+            st2 = MouseProfileStore()
+            created = st2.create_from_config("Valorant Pro", x8_cfg)
+            save_mouse_profile_store(st2, pfile)
+            reloaded = load_mouse_profile_store(pfile)
+            self.assertEqual(reloaded.active_id, created.id)
+            self.assertTrue(reloaded.delete_profile(created.id))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_gunsmith_layout_callouts_noncrossing_and_profiles_wired(self) -> None:
+        from antidrift.mouse.mouse_tab import MouseTabWidget
+
+        app = QApplication.instance() or QApplication([])
+        tmp = Path(tempfile.mkdtemp(prefix="antidrift_ui_lay_"))
+        try:
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(tmp)}):
+                tab = MouseTabWidget(start_background=False)
+                tab.resize(1280, 720)
+                tab.show()
+                gs = tab._gunsmith
+                gs._compat_dismissed = True
+                gs._compat_force_open = False
+                gs._update_compat_overlay_visibility()
+                app.processEvents()
+                gs._relayout_hud()
+                gs.view2d.repaint()
+                app.processEvents()
+
+                # Redundant buttons & unused camera presets removed from HUD
+                self.assertFalse(hasattr(gs, "_btn_compat_list"))
+                self.assertFalse(hasattr(gs, "_btn_2d"))
+                self.assertTrue(hasattr(gs, "_profile_combo"))
+                self.assertGreaterEqual(gs._profile_combo.count(), 3)
+
+                # Polling must be on the left, buttons on the right -> zero spiderweb crossing
+                tgts = gs.view2d._last_targets
+                ancs = gs.view2d._anchor_pts_widget
+                self.assertLess(tgts["power_led"]["x"], 620)
+                self.assertLess(tgts["polling"]["x"], 620)
+                self.assertLess(tgts["sensor"]["x"], 620)
+                self.assertGreater(tgts["dpi"]["x"], 620)
+                self.assertGreater(tgts["buttons"]["x"], 620)
+                self.assertGreater(tgts["colors"]["x"], 620)
+                self.assertLess(ancs["polling"].x(), ancs["buttons"].x())
+                self.assertLess(ancs["power_led"].y(), ancs["polling"].y())
+                self.assertLess(ancs["polling"].y(), ancs["sensor"].y())
+                self.assertLess(ancs["dpi"].y(), ancs["buttons"].y())
+                self.assertLess(ancs["buttons"].y(), ancs["colors"].y())
+
+                # Switching profile updates UI config safely
+                idx_saver = gs._profile_combo.findData("battery_saver")
+                self.assertGreaterEqual(idx_saver, 0)
+                gs._profile_combo.setCurrentIndex(idx_saver)
+                app.processEvents()
+                self.assertEqual(tab._cfg.polling_rate_hz, 250)
+                tab.hide()
+                tab.shutdown()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_mouse_studio_animations_clean_states(self) -> None:
+        from PySide6.QtCore import QRect
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QWidget
+        from antidrift.mouse import animations
+        from antidrift.mouse.mouse_tab import MouseTabWidget
+
+        app = QApplication.instance() or QApplication([])
+        tmp = Path(tempfile.mkdtemp(prefix="antidrift_anim_"))
+        try:
+            # Verify animation helpers run cleanly when animations are enabled
+            parent = QWidget()
+            parent.resize(800, 600)
+            parent.show()
+            panel = QWidget(parent)
+            panel.hide()
+            with mock.patch("antidrift.mouse.animations._animations_disabled", return_value=False):
+                animations.animate_panel_visibility(
+                    panel, True, target_rect=QRect(40, 40, 220, 120), slide_dx=20, duration_ms=40
+                )
+                self.assertTrue(panel.isVisible())
+                for _ in range(30):
+                    app.processEvents()
+                    if getattr(panel, "_ad_anim_group", None) is None:
+                        break
+                    QTest.qWait(10)
+                self.assertIsNone(getattr(panel, "_ad_anim_group", None))
+                self.assertEqual(panel.geometry(), QRect(40, 40, 220, 120))
+                eff = getattr(panel, "_ad_opacity_eff", None)
+                self.assertIsNotNone(eff)
+                self.assertFalse(eff.isEnabled())
+
+                animations.animate_panel_visibility(
+                    panel, False, target_rect=QRect(40, 40, 220, 120), slide_dx=20, duration_ms=40
+                )
+                for _ in range(40):
+                    app.processEvents()
+                    if getattr(panel, "_ad_anim_group", None) is None:
+                        break
+                    QTest.qWait(10)
+                self.assertIsNone(getattr(panel, "_ad_anim_group", None))
+                self.assertTrue(panel.isHidden())
+            parent.close()
+
+            # Verify Gunsmith + Mouse2D animation states & offscreen fallback
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(tmp)}):
+                tab = MouseTabWidget(start_background=False)
+                tab.resize(1280, 720)
+                tab.show()
+                gs = tab._gunsmith
+                gs._compat_dismissed = True
+                gs._compat_force_open = False
+                gs._update_compat_overlay_visibility()
+                app.processEvents()
+
+                self.assertTrue(gs._inspector_card.isHidden())
+                gs.select_slot("dpi")
+                app.processEvents()
+                self.assertFalse(gs._inspector_card.isHidden())
+                self.assertEqual(gs.view2d._shift_factor, 1.0)
+
+                gs.select_slot("sensor")
+                app.processEvents()
+                self.assertFalse(gs._inspector_card.isHidden())
+                self.assertEqual(gs._selected_slot, "sensor")
+
+                gs.select_slot("")
+                app.processEvents()
+                self.assertTrue(gs._inspector_card.isHidden())
+                self.assertEqual(gs.view2d._shift_factor, 0.0)
+
+                gs.view2d.set_callout_lines_visible(False)
+                self.assertEqual(gs.view2d._callout_progress, 0.0)
+                gs.view2d.set_callout_lines_visible(True)
+                self.assertEqual(gs.view2d._callout_progress, 1.0)
+
+                tab.hide()
+                tab.shutdown()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

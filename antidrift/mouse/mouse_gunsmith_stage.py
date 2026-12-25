@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -15,9 +15,11 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMenu,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
     QRadioButton,
+    QSizePolicy,
     QSlider,
     QSpinBox,
     QStackedWidget,
@@ -27,6 +29,13 @@ from PySide6.QtWidgets import (
 
 from .. import theme
 from ..widgets.fit_scroll import B7MarkWidget, FitWidthScrollArea
+from .animations import (
+    animate_fade_in,
+    animate_panel_visibility,
+    animate_popover_open,
+    animate_widget_geometry,
+    stop_panel_animation,
+)
 from .mouse_2d_widget import MOUSE_2D_PRESETS, Mouse2DWidget
 from .registry import (
     CompatibleMouseMatch,
@@ -47,12 +56,12 @@ from .x8se import (
 )
 
 _MOUSE_SLOT_ANCHORS: dict[str, tuple[float, float]] = {
-    "dpi": (0.48, 0.20),
-    "polling": (0.78, 0.22),
-    "buttons": (0.20, 0.42),
-    "sensor": (0.22, 0.76),
-    "power_led": (0.78, 0.74),
-    "colors": (0.52, 0.80),
+    "power_led": (0.14, 0.22),
+    "polling": (0.14, 0.49),
+    "sensor": (0.14, 0.76),
+    "dpi": (0.86, 0.22),
+    "buttons": (0.86, 0.49),
+    "colors": (0.86, 0.76),
 }
 
 _MOUSE_SLOT_ORDER: tuple[tuple[str, str, str], ...] = (
@@ -129,6 +138,11 @@ class MouseGunsmithStageWidget(QWidget):
     battery_requested = Signal()
     reset_defaults_requested = Signal()
     install_udev_requested = Signal()
+    telemetry_requested = Signal()
+    profile_selected = Signal(str)
+    profile_save_requested = Signal()
+    profile_new_requested = Signal()
+    profile_delete_requested = Signal()
 
     active_stage_changed = Signal(int)
     dpi_enable_changed = Signal(int, bool)
@@ -160,6 +174,9 @@ class MouseGunsmithStageWidget(QWidget):
         self._compat_dismissed = False
         self._compat_force_open = False
         self._cm_filter_mode = "all"
+        self._inspector_open = False
+        self._compat_shown_state = False
+        self._hud_entered = False
         self._intro_veil_active = False
         self._intro_veil_timer = QTimer(self)
         self._intro_veil_timer.setSingleShot(True)
@@ -207,29 +224,24 @@ class MouseGunsmithStageWidget(QWidget):
         tb.addWidget(self._title_lbl)
 
         self._hw_badge = QLabel("Escaneando...")
+        self._hw_badge.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         tb.addWidget(self._hw_badge)
 
         self._spec_pill = QLabel("1000 Hz · 1600 DPI")
+        self._spec_pill.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         tb.addWidget(self._spec_pill)
         tb.addStretch(1)
 
         self._model_btn = self._reg_pill(QPushButton("Modelo: X8 SE ▾"))
+        self._model_popover = self._build_model_popover()
+        self._model_btn.clicked.connect(self._toggle_model_popover)
         self._rebuild_model_menu()
         tb.addWidget(self._model_btn)
-
-        self._btn_compat_list = self._reg_pill(QPushButton("Modelos compatibles"))
-        self._btn_compat_list.clicked.connect(self.open_compatibility_selector)
-        tb.addWidget(self._btn_compat_list)
 
         self._btn_rescan_top = self._reg_pill(QPushButton("Detectar USB"))
         self._btn_rescan_top.setToolTip("Reescanear dispositivos HID conectados")
         self._btn_rescan_top.clicked.connect(self.rescan_requested.emit)
         tb.addWidget(self._btn_rescan_top)
-
-        self._btn_2d = self._reg_pill(QPushButton("Vista lista"))
-        self._btn_2d.setToolTip("Cambiar al formulario clásico en lista")
-        self._btn_2d.clicked.connect(self.switch_to_2d_requested.emit)
-        tb.addWidget(self._btn_2d)
 
         self._btn_read = self._reg_pill(QPushButton("Leer del mouse"))
         self._btn_read.clicked.connect(self.read_requested.emit)
@@ -239,7 +251,7 @@ class MouseGunsmithStageWidget(QWidget):
         self._btn_apply.clicked.connect(self.apply_requested.emit)
         tb.addWidget(self._btn_apply)
 
-        # ── 2. Camera & Status Strip ──
+        # ── 2. Profiles, Tools & Status Strip ──
         self._cam_bar = QFrame(self)
         self._cam_bar.setObjectName("GunsmithCamBar")
         cb = QHBoxLayout(self._cam_bar)
@@ -249,16 +261,31 @@ class MouseGunsmithStageWidget(QWidget):
         self._model_big_lbl = QLabel("ATTACK SHARK X8 SE")
         cb.addWidget(self._model_big_lbl)
 
-        for preset, lbl in (
-            ("studio", "Estudio 2D"),
-            ("top", "Superior"),
-            ("side", "Lateral"),
-            ("bottom", "Sensor / Base"),
-            ("front", "Frontal"),
-        ):
-            b = self._reg_pill(QPushButton(lbl))
-            b.clicked.connect(lambda _=False, p=preset: self._on_camera_preset(p))
-            cb.addWidget(b)
+        self._prof_lbl = QLabel("Perfil:")
+        cb.addWidget(self._prof_lbl)
+        self._profile_combo = QComboBox()
+        self._profile_combo.setMinimumWidth(160)
+        self._profile_combo.setMaximumWidth(210)
+        self._profile_combo.currentIndexChanged.connect(
+            lambda _i: (not self._syncing_ui) and self.profile_selected.emit(str(self._profile_combo.currentData() or ""))
+        )
+        cb.addWidget(self._profile_combo)
+
+        self._btn_prof_save = self._reg_pill(QPushButton("Guardar"))
+        self._btn_prof_save.setToolTip("Guardar los ajustes actuales en el perfil seleccionado")
+        self._btn_prof_save.clicked.connect(self.profile_save_requested.emit)
+        cb.addWidget(self._btn_prof_save)
+
+        self._btn_prof_new = self._reg_pill(QPushButton("+"))
+        self._btn_prof_new.setFixedWidth(28)
+        self._btn_prof_new.setToolTip("Crear nuevo perfil de mouse")
+        self._btn_prof_new.clicked.connect(self.profile_new_requested.emit)
+        cb.addWidget(self._btn_prof_new)
+
+        self._btn_prof_del = self._reg_pill(QPushButton("Eliminar"))
+        self._btn_prof_del.setToolTip("Eliminar perfil personalizado actual")
+        self._btn_prof_del.clicked.connect(self.profile_delete_requested.emit)
+        cb.addWidget(self._btn_prof_del)
 
         btn_col = self._reg_pill(QPushButton("Colores..."))
         btn_col.clicked.connect(self.view2d.open_color_customizer)
@@ -325,6 +352,12 @@ class MouseGunsmithStageWidget(QWidget):
         self._btn_cm_rescan = self._reg_pill(QPushButton("Reescanear USB"))
         self._btn_cm_rescan.clicked.connect(self.rescan_requested.emit)
         cm_hdr.addWidget(self._btn_cm_rescan)
+        self._btn_cm_telemetry = self._reg_pill(QPushButton("Enviar datos anónimos"))
+        self._btn_cm_telemetry.setToolTip(
+            "Opcional (desactivado por defecto): previsualizar o enviar huella HID anónima a GitHub."
+        )
+        self._btn_cm_telemetry.clicked.connect(self.telemetry_requested.emit)
+        cm_hdr.addWidget(self._btn_cm_telemetry)
         self._btn_cm_close = self._reg_pill(QPushButton("Vista previa 2D ✕"))
         self._btn_cm_close.clicked.connect(self._dismiss_compat_selector)
         cm_hdr.addWidget(self._btn_cm_close)
@@ -355,8 +388,10 @@ class MouseGunsmithStageWidget(QWidget):
         for fkey, flbl in (
             ("all", "Todos"),
             ("connected", "Detectados"),
-            ("native", "Control activo"),
-            ("atk", "Catálogo ATK"),
+            ("x8se", "Attack Shark"),
+            ("compx", "ATK COMPX"),
+            ("bitmouse", "ATK BITMOUSE"),
+            ("pending", "Pendientes"),
         ):
             fb = self._reg_pill(QPushButton(flbl))
             fb.setCheckable(True)
@@ -391,6 +426,13 @@ class MouseGunsmithStageWidget(QWidget):
             bd.addWidget(b)
 
         bd.addStretch(1)
+        self._btn_telemetry = self._reg_pill(QPushButton("Telemetría: OFF"))
+        self._btn_telemetry.setToolTip(
+            "Diagnóstico anónimo opt-in hacia GitHub (desactivado por defecto). Clic para ver vista previa o activar."
+        )
+        self._btn_telemetry.clicked.connect(self.telemetry_requested.emit)
+        bd.addWidget(self._btn_telemetry)
+
         self._dirty_lbl = QLabel("Guardado")
         bd.addWidget(self._dirty_lbl)
 
@@ -408,18 +450,164 @@ class MouseGunsmithStageWidget(QWidget):
             b.blockSignals(False)
         self._rebuild_compat_list()
 
+    def _build_model_popover(self) -> QFrame:
+        pop = QFrame(self, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        pop.setObjectName("CompactModelPopover")
+        pop.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        pop.setFixedSize(440, 460)
+
+        lay = QVBoxLayout(pop)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(8)
+
+        hdr = QHBoxLayout()
+        hdr.setSpacing(6)
+        self._mp_title = QLabel("SELECCIONAR MODELO DE MOUSE")
+        hdr.addWidget(self._mp_title, 1)
+        self._mp_count = QLabel("")
+        hdr.addWidget(self._mp_count)
+        lay.addLayout(hdr)
+
+        self._mp_search = QLineEdit()
+        self._mp_search.setPlaceholderText("Buscar (ej. X8 SE, F1, R1, A9, MAD R, 3950, 373B)...")
+        self._mp_search.setClearButtonEnabled(True)
+        self._mp_search.textChanged.connect(lambda _t: self._rebuild_model_menu())
+        lay.addWidget(self._mp_search)
+
+        frow = QHBoxLayout()
+        frow.setSpacing(4)
+        self._mp_filter_mode = "all"
+        self._mp_filter_btns: dict[str, QPushButton] = {}
+        for fkey, flbl in (
+            ("all", "Todos"),
+            ("connected", "Detectados"),
+            ("x8se", "Attack Shark"),
+            ("compx", "COMPX"),
+            ("bitmouse", "BITMOUSE"),
+        ):
+            fb = QPushButton(flbl)
+            fb.setCheckable(True)
+            fb.setChecked(fkey == "all")
+            fb.clicked.connect(lambda _c=False, mode=fkey: self._set_model_popover_filter(mode))
+            self._mp_filter_btns[fkey] = fb
+            frow.addWidget(fb)
+        lay.addLayout(frow)
+
+        self._mp_list = QListWidget()
+        self._mp_list.setUniformItemSizes(True)
+        self._mp_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._mp_list.itemClicked.connect(self._on_popover_item_clicked)
+        self._mp_list.itemActivated.connect(self._on_popover_item_clicked)
+        lay.addWidget(self._mp_list, 1)
+        return pop
+
+    def _set_model_popover_filter(self, mode: str) -> None:
+        self._mp_filter_mode = mode if mode in self._mp_filter_btns else "all"
+        for k, b in self._mp_filter_btns.items():
+            b.blockSignals(True)
+            b.setChecked(k == self._mp_filter_mode)
+            b.blockSignals(False)
+        self._rebuild_model_menu()
+
+    def _toggle_model_popover(self) -> None:
+        if self._model_popover.isVisible():
+            self._model_popover.hide()
+            return
+        self._rebuild_model_menu()
+        below_right = self._model_btn.mapToGlobal(QPoint(self._model_btn.width() - self._model_popover.width(), self._model_btn.height() + 4))
+        below_left = self._model_btn.mapToGlobal(QPoint(0, self._model_btn.height() + 4))
+        win_geo = self.window().geometry() if self.window() else None
+        pos = below_right if (win_geo is None or below_right.x() >= win_geo.x() + 8) else below_left
+        animate_popover_open(self._model_popover, pos)
+        self._mp_search.setFocus()
+        self._mp_search.selectAll()
+
+    def _on_popover_item_clicked(self, item: QListWidgetItem) -> None:
+        mid = item.data(Qt.ItemDataRole.UserRole)
+        if mid:
+            self._model_popover.hide()
+            self._select_model(str(mid))
+
+    def _filter_and_sort_models(self, query: str, mode: str) -> list[MouseModelSpec]:
+        q = query.strip().lower()
+        all_specs = list_supported_mouse_models()
+        matched_map = {s.model_id: self._scan.primary_for_model(s.model_id) for s in all_specs}
+
+        filtered: list[MouseModelSpec] = []
+        for spec in all_specs:
+            match = matched_map.get(spec.model_id)
+            if mode == "connected" and match is None:
+                continue
+            elif mode == "x8se" and spec.driver_id != "x8se":
+                continue
+            elif mode == "compx" and spec.driver_id != "atk_compx":
+                continue
+            elif mode == "bitmouse" and spec.driver_id != "atk_bitmouse":
+                continue
+            elif mode == "pending" and spec.supports_native_control:
+                continue
+            elif mode == "native" and not spec.supports_native_control:
+                continue
+            elif mode == "atk" and not spec.driver_id.startswith("atk_"):
+                continue
+
+            if q:
+                hay = " ".join(
+                    [
+                        spec.display_name,
+                        spec.short_name,
+                        spec.brand,
+                        spec.driver_id,
+                        " ".join(spec.sensors),
+                        spec.tagline,
+                        " ".join(spec.vid_pid_labels),
+                    ]
+                ).lower()
+                if q not in hay:
+                    continue
+            filtered.append(spec)
+
+        # Orden limpio: 1) conectado/detectado, 2) activo actual, 3) Attack Shark, 4) controlador nativo, 5) A-Z
+        filtered.sort(
+            key=lambda s: (
+                matched_map.get(s.model_id) is None,
+                s.model_id != self._active_spec.model_id,
+                s.driver_id != "x8se",
+                not s.supports_native_control,
+                s.brand.lower(),
+                s.display_name.lower(),
+            )
+        )
+        return filtered
+
     def _rebuild_model_menu(self) -> None:
-        menu = QMenu(self._model_btn)
-        models = list_supported_mouse_models()
-        for spec in models:
-            if spec.supports_native_control or self._scan.primary_for_model(spec.model_id) is not None:
-                tag = "Control activo" if spec.supports_native_control else "Detectado · Solo lectura"
-                act = menu.addAction(f"{spec.display_name} ({tag})")
-                act.triggered.connect(lambda _=False, mid=spec.model_id: self._select_model(mid))
-        menu.addSeparator()
-        act_list = menu.addAction(f"Buscar en todo el catálogo ({len(models)} modelos)...")
-        act_list.triggered.connect(self.open_compatibility_selector)
-        self._model_btn.setMenu(menu)
+        if not hasattr(self, "_mp_list"):
+            return
+        self._mp_list.clear()
+        query = self._mp_search.text() if hasattr(self, "_mp_search") else ""
+        filtered = self._filter_and_sort_models(query, getattr(self, "_mp_filter_mode", "all"))
+        total = len(list_supported_mouse_models())
+        self._mp_count.setText(f"{len(filtered)} / {total}")
+
+        for spec in filtered:
+            match = self._scan.primary_for_model(spec.model_id)
+            is_active = spec.model_id == self._active_spec.model_id
+            sensor = "/".join(spec.sensors) if spec.sensors else "NearLink"
+            proto = "X8 SE" if spec.driver_id == "x8se" else spec.driver_id.replace("atk_", "").upper()
+            if match is not None and spec.supports_native_control:
+                badge = f"● Conectado ({os.path.basename(match.hidraw_path)})"
+            elif is_active:
+                badge = "✓ Activo"
+            elif spec.supports_native_control:
+                badge = proto
+            else:
+                badge = f"{proto} · Solo lectura"
+            line1 = f"{spec.display_name}   [{badge}]"
+            line2 = f"{sensor} · {spec.max_dpi:,} DPI · {max(spec.polling_rates)} Hz".replace(",", " ")
+            it = QListWidgetItem(f"{line1}\n{line2}")
+            it.setData(Qt.ItemDataRole.UserRole, spec.model_id)
+            it.setSizeHint(QSize(390, 40))
+            self._mp_list.addItem(it)
 
     def _rebuild_compat_list(self) -> None:
         while self._cm_list_lay.count():
@@ -428,46 +616,10 @@ class MouseGunsmithStageWidget(QWidget):
                 item.widget().deleteLater()
 
         pal = theme.current()
-        query = self._cm_search.text().strip().lower() if hasattr(self, "_cm_search") else ""
-        mode = self._cm_filter_mode
+        query = self._cm_search.text() if hasattr(self, "_cm_search") else ""
+        filtered = self._filter_and_sort_models(query, self._cm_filter_mode)
 
-        matched_ids = {m.spec.model_id for m in self._scan.compatible}
-        all_specs = list_supported_mouse_models()
-
-        filtered: list[MouseModelSpec] = []
-        for spec in all_specs:
-            if mode == "connected" and spec.model_id not in matched_ids:
-                continue
-            if mode == "native" and not spec.supports_native_control:
-                continue
-            if mode == "atk" and not spec.driver_id.startswith("atk_"):
-                continue
-            if query:
-                hay = " ".join(
-                    [
-                        spec.display_name,
-                        spec.short_name,
-                        spec.brand,
-                        spec.driver_id,
-                        spec.tagline,
-                        " ".join(spec.vid_pid_labels),
-                    ]
-                ).lower()
-                if query not in hay:
-                    continue
-            filtered.append(spec)
-
-        # Prioritise connected/detected, controllable native, currently active, then alphabetical catalog
-        filtered.sort(
-            key=lambda s: (
-                s.model_id not in matched_ids,
-                not s.supports_native_control,
-                s.model_id != self._active_spec.model_id,
-                s.display_name.lower(),
-            )
-        )
-
-        max_render = 36
+        max_render = 40
         shown = filtered[:max_render]
         for spec in shown:
             match = self._scan.primary_for_model(spec.model_id)
@@ -476,42 +628,46 @@ class MouseGunsmithStageWidget(QWidget):
             border_c = pal["accent"] if is_active else (pal["ok"] if (match and spec.supports_native_control) else pal["border"])
             bg_c = theme.rgba(pal["accent_dim_bg"], 0.35) if is_active else theme.rgba(pal["inset_bg"], 0.85)
             card.setStyleSheet(
-                f"QFrame {{ background-color: {bg_c}; border: 1px solid {border_c}; border-radius: 8px; }}"
+                f"QFrame {{ background-color: {bg_c}; border: 1px solid {border_c}; border-radius: 7px; }}"
                 "QLabel { background: transparent; border: none; }"
             )
             hl = QHBoxLayout(card)
-            hl.setContentsMargins(12, 10, 12, 10)
-            hl.setSpacing(10)
+            hl.setContentsMargins(10, 6, 10, 6)
+            hl.setSpacing(8)
 
             col = QVBoxLayout()
-            col.setSpacing(4)
+            col.setSpacing(2)
             if match is not None and spec.supports_native_control:
-                state_txt = f"CONTROL NATIVO CONECTADO EN {os.path.basename(match.hidraw_path)}"
+                state_txt = f"CONECTADO ({os.path.basename(match.hidraw_path)})"
             elif match is not None:
-                state_txt = f"DETECTADO EN {os.path.basename(match.hidraw_path)} · DRIVER PENDIENTE (Solo lectura)"
+                state_txt = f"DETECTADO ({os.path.basename(match.hidraw_path)}) · Solo lectura"
             elif spec.supports_native_control:
-                state_txt = "SOLO VISTA PREVIA 2D (sin hardware)"
+                state_txt = "Driver nativo listo (vista previa 2D)"
             else:
-                state_txt = "CATÁLOGO ATK · SOLO VISTA PREVIA (escritura bloqueada)"
+                state_txt = "Driver pendiente (solo vista previa)"
             t = QLabel(f"{spec.display_name}  ·  {state_txt}")
             t.setWordWrap(True)
-            t.setStyleSheet(f"color: {pal['text']}; font-weight: 700; font-size: 12px;")
-            d = QLabel(f"{spec.tagline}\nIDs verificados: {', '.join(spec.vid_pid_labels)}")
-            d.setStyleSheet(f"color: {pal['muted']}; font-size: 10.5px;")
+            t.setStyleSheet(f"color: {pal['text']}; font-weight: 700; font-size: 11.5px;")
+            sensor = "/".join(spec.sensors) if spec.sensors else "NearLink"
+            proto = "X8 SE" if spec.driver_id == "x8se" else spec.driver_id.replace("atk_", "").upper()
+            d = QLabel(
+                f"{sensor} · {spec.max_dpi:,} DPI · {max(spec.polling_rates)} Hz · {proto} · {', '.join(spec.vid_pid_labels)}".replace(",", " ")
+            )
+            d.setStyleSheet(f"color: {pal['muted']}; font-size: 10px;")
             d.setWordWrap(True)
             col.addWidget(t)
             col.addWidget(d)
             hl.addLayout(col, 1)
 
-            btn_pick = QPushButton("Activo ✓" if is_active else "Elegir modelo")
+            btn_pick = QPushButton("Activo ✓" if is_active else "Elegir")
             btn_pick.setStyleSheet(
                 f"QPushButton {{ background-color: {pal['accent'] if is_active else pal['btn_bg']}; "
                 f"border: 1px solid {pal['accent'] if is_active else pal['border']}; border-radius: 6px; "
-                f"padding: 6px 12px; color: {'#FFFFFF' if is_active else pal['text']}; font-weight: 700; }}"
+                f"padding: 4px 10px; color: {'#FFFFFF' if is_active else pal['text']}; font-size: 11px; font-weight: 700; }}"
             )
             btn_pick.clicked.connect(lambda _=False, mid=spec.model_id: self._pick_model_from_overlay(mid))
             hl.addWidget(btn_pick)
-            card.setMinimumHeight(88)
+            card.setMinimumHeight(54)
             self._cm_list_lay.addWidget(card)
 
         if not shown:
@@ -520,7 +676,7 @@ class MouseGunsmithStageWidget(QWidget):
             self._cm_list_lay.addWidget(empty)
         elif len(filtered) > max_render:
             more = QLabel(
-                f"Mostrando {len(shown)} de {len(filtered)} modelos. Escribe en el buscador para acotar rápidamente."
+                f"Mostrando {len(shown)} de {len(filtered)} modelos. Usa el buscador o los filtros para acotar."
             )
             more.setStyleSheet(f"color: {pal['muted']}; padding: 6px 4px; font-size: 11px;")
             self._cm_list_lay.addWidget(more)
@@ -656,9 +812,6 @@ class MouseGunsmithStageWidget(QWidget):
         self._chk_ripple = QCheckBox("Ripple Control (Suavizado DPI altos)")
         self._chk_ripple.toggled.connect(self._on_sensor_toggled)
         sl.addWidget(self._chk_ripple)
-        btn_cam_bot = self._reg_pill(QPushButton("Enfocar lente inferior y patines"))
-        btn_cam_bot.clicked.connect(lambda: self.view3d.set_camera_preset("bottom"))
-        sl.addWidget(btn_cam_bot)
         sl.addStretch(1)
         self._slot_page_idx["sensor"] = self._ins_stack.addWidget(p_sns)
 
@@ -783,6 +936,8 @@ class MouseGunsmithStageWidget(QWidget):
             b.blockSignals(True)
             b.setChecked(sid == target)
             b.blockSignals(False)
+        w = max(640, self.width())
+        h = max(460, self.height())
         if target and target in self._slot_page_idx:
             titles = dict((s, t) for s, _, t in _MOUSE_SLOT_ORDER)
             self._ins_title.setText(titles.get(target, target.upper()))
@@ -790,24 +945,42 @@ class MouseGunsmithStageWidget(QWidget):
             cur_page = self._ins_stack.currentWidget()
             if cur_page is not None:
                 self._ins_stack.setFixedHeight(max(120, cur_page.sizeHint().height() + 12))
-            self._inspector_card.setVisible(True)
+            ins_rect = self._compute_inspector_rect(w, h)
+            was_open = self._inspector_open and self._inspector_card.isVisible()
+            self._inspector_open = True
+            live = self.isVisible()
+            if not was_open:
+                animate_panel_visibility(
+                    self._inspector_card,
+                    True,
+                    target_rect=ins_rect,
+                    slide_dx=28,
+                    duration_ms=220 if live else 0,
+                )
+            else:
+                if live:
+                    animate_fade_in(self._ins_stack, duration_ms=160)
+                    animate_widget_geometry(self._inspector_card, ins_rect, duration_ms=190)
+                else:
+                    self._inspector_card.setGeometry(ins_rect)
             self._inspector_card.raise_()
         else:
-            self._inspector_card.setVisible(False)
+            self._inspector_open = False
+            ins_rect = self._compute_inspector_rect(w, h)
+            animate_panel_visibility(
+                self._inspector_card,
+                False,
+                target_rect=ins_rect,
+                slide_dx=24,
+                duration_ms=180 if self.isVisible() else 0,
+            )
         self.view3d.focus_slot(target)
         self._relayout_hud()
 
     def _on_camera_preset(self, preset: str) -> None:
-        self._selected_slot = ""
-        for pin in self._pin_cards.values():
-            pin.set_selected(False)
-        for b in self._dock_btns.values():
-            b.blockSignals(True)
-            b.setChecked(False)
-            b.blockSignals(False)
-        self._inspector_card.setVisible(False)
+        if self._selected_slot or self._inspector_open:
+            self.select_slot("")
         self.view3d.set_camera_preset(preset)
-        self._relayout_hud()
 
     # ── Sync State from Parent ──
 
@@ -893,13 +1066,63 @@ class MouseGunsmithStageWidget(QWidget):
         self._sync_3d_state()
         self._refresh_hud_summaries()
 
+    def set_telemetry_status(self, enabled: bool) -> None:
+        """Update opt-in anonymous telemetry badge text (disabled by default)."""
+        if hasattr(self, "_btn_telemetry"):
+            self._btn_telemetry.setText("Telemetría: ON" if enabled else "Telemetría: OFF")
+
+    def set_profiles(self, profiles: list[tuple[str, str, bool]], active_id: str) -> None:
+        """Populate the software mouse profile dropdown and delete-button state."""
+        if not hasattr(self, "_profile_combo"):
+            return
+        self._syncing_ui = True
+        try:
+            self._profile_combo.clear()
+            can_delete = False
+            for pid, name, builtin in profiles:
+                self._profile_combo.addItem(name, pid)
+                if pid == active_id:
+                    can_delete = (not builtin) and len(profiles) > 1
+            idx = self._profile_combo.findData(active_id)
+            if idx >= 0:
+                self._profile_combo.setCurrentIndex(idx)
+            if hasattr(self, "_btn_prof_del"):
+                self._btn_prof_del.setEnabled(can_delete)
+        finally:
+            self._syncing_ui = False
+
     def _update_compat_overlay_visibility(self) -> None:
-        show = self._compat_force_open or (not self._scan.has_compatible and not self._compat_dismissed)
-        self._compat_card.setVisible(show)
+        show = self._compat_force_open or (
+            not self._scan.has_compatible and self._matched_device is None and not self._compat_dismissed
+        )
+        changed = show != self._compat_shown_state
+        self._compat_shown_state = show
+        live = self.isVisible()
+        w = max(640, self.width())
+        h = max(460, self.height())
+        compat_rect = self._compute_compat_rect(w, h)
+        if changed or (show and self._compat_card.isHidden()):
+            animate_panel_visibility(
+                self._compat_card,
+                show,
+                target_rect=compat_rect,
+                slide_dy=18,
+                duration_ms=(230 if show else 180) if live else 0,
+            )
+        elif not show and not self._compat_card.isHidden() and getattr(self._compat_card, "_ad_anim_group", None) is None:
+            self._compat_card.setVisible(False)
         if show:
             self._compat_card.raise_()
-        for sid, pin in self._pin_cards.items():
-            pin.setVisible((not show) and (not self._intro_veil_active))
+            for pin in self._pin_cards.values():
+                animate_panel_visibility(pin, False, slide_dy=8, duration_ms=140 if live else 0)
+        elif not self._intro_veil_active:
+            if live and (changed or any(p.isHidden() for p in self._pin_cards.values())):
+                self._play_pin_entrance(stagger=changed)
+                if changed:
+                    self.view2d.replay_callout_animation()
+            else:
+                for pin in self._pin_cards.values():
+                    pin.setVisible(True)
         self.view2d.set_callout_lines_visible(not show)
 
     def set_config(self, cfg: X8SEMouseConfig, *, dirty: bool = False) -> None:
@@ -1038,6 +1261,17 @@ class MouseGunsmithStageWidget(QWidget):
         self._model_big_lbl.setStyleSheet(
             f"color: {pal['text']}; font-family: 'JetBrains Mono', monospace; font-size: 11.5px; font-weight: 800;"
         )
+        if hasattr(self, "_prof_lbl"):
+            self._prof_lbl.setStyleSheet(f"color: {pal['muted']}; font-size: 11px; font-weight: 700;")
+        if hasattr(self, "_profile_combo"):
+            self._profile_combo.setStyleSheet(
+                f"QComboBox {{ background-color: {pal['inset_bg']}; border: 1px solid {pal['border']}; "
+                f"border-radius: 6px; padding: 3px 8px; color: {pal['text']}; font-size: 11px; font-weight: 600; }}"
+                f"QComboBox:hover {{ border-color: {pal['accent']}; }}"
+                f"QComboBox QAbstractItemView {{ background-color: {pal['card_bg']}; color: {pal['text']}; "
+                f"border: 1px solid {pal['accent']}; selection-background-color: {pal['accent_dim_bg']}; "
+                f"selection-color: {pal['accent_dim_fg']}; }}"
+            )
         self._detail_lbl.setStyleSheet(f"color: {pal['muted']}; font-size: 10.5px;")
         self._inspector_card.setStyleSheet(
             f"QFrame#InspectorCard {{ background-color: {theme.rgba(pal['card_bg'], 0.94)}; "
@@ -1052,6 +1286,26 @@ class MouseGunsmithStageWidget(QWidget):
             f"border: 1.5px solid {pal['warn']}; border-radius: 12px; }}"
             f"QLabel {{ background: transparent; border: none; color: {pal['text']}; }}"
         )
+        if hasattr(self, "_model_popover"):
+            self._model_popover.setStyleSheet(
+                f"QFrame#CompactModelPopover {{ background-color: {theme.rgba(pal['card_bg'], 0.97)}; "
+                f"border: 1.5px solid {pal['accent']}; border-radius: 10px; }}"
+                f"QLabel {{ background: transparent; border: none; color: {pal['text']}; }}"
+                f"QLineEdit {{ background-color: {pal['inset_bg']}; border: 1px solid {pal['border']}; "
+                f"border-radius: 6px; padding: 5px 8px; color: {pal['text']}; font-size: 11px; }}"
+                f"QListWidget {{ background-color: {theme.rgba(pal['inset_bg'], 0.72)}; border: 1px solid {pal['border']}; "
+                f"border-radius: 7px; color: {pal['text']}; font-size: 11px; outline: none; }}"
+                f"QListWidget::item {{ padding: 4px 8px; border-bottom: 1px solid {theme.rgba(pal['border'], 0.35)}; }}"
+                f"QListWidget::item:hover {{ background-color: {theme.rgba(pal['btn_hover'], 0.7)}; }}"
+                f"QListWidget::item:selected {{ background-color: {pal['accent_dim_bg']}; color: {pal['accent_dim_fg']}; }}"
+                f"QPushButton {{ background-color: {pal['btn_bg']}; border: 1px solid {pal['border']}; "
+                f"border-radius: 5px; padding: 3px 7px; color: {pal['text_soft']}; font-size: 10px; font-weight: 600; }}"
+                f"QPushButton:checked {{ background-color: {pal['accent_dim_bg']}; border-color: {pal['accent']}; color: {pal['accent_dim_fg']}; }}"
+            )
+            self._mp_title.setStyleSheet(
+                f"color: {pal['accent_bright']}; font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 800;"
+            )
+            self._mp_count.setStyleSheet(f"color: {pal['muted']}; font-size: 10px; font-weight: 700;")
         self._cm_title.setStyleSheet(
             f"color: {pal['warn']}; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; font-weight: 800;"
         )
@@ -1087,6 +1341,107 @@ class MouseGunsmithStageWidget(QWidget):
             f"padding: 3px 8px; color: {fg}; font-size: 11px; font-weight: 700;"
         )
 
+    @staticmethod
+    def _is_animating(w: QWidget) -> bool:
+        return (
+            getattr(w, "_ad_anim_group", None) is not None
+            or getattr(w, "_ad_delay_timer", None) is not None
+            or getattr(w, "_ad_geom_anim", None) is not None
+        )
+
+    def _compute_inspector_rect(self, w: int, h: int) -> QRect:
+        pad = 14
+        ins_w = min(378, max(320, int(w * 0.30)))
+        max_ins_h = min(560, h - 166)
+        cur_page = self._ins_stack.currentWidget()
+        page_h = (cur_page.sizeHint().height() + 78) if cur_page is not None else max_ins_h
+        ins_h = max(210, min(max_ins_h, page_h))
+        return QRect(w - ins_w - pad, 102, ins_w, ins_h)
+
+    def _compute_compat_rect(self, w: int, h: int) -> QRect:
+        pad = 14
+        cw = min(650, w - 2 * pad - 20)
+        ch = min(420, h - 170)
+        return QRect((w - cw) // 2, max(106, (h - ch) // 2), cw, ch)
+
+    def _pin_target_rect(
+        self, sid: str, pin: QWidget, w: int, h: int, ins_w: int, pad: int, dock_h: int
+    ) -> QRect:
+        rx, ry = _MOUSE_SLOT_ANCHORS[sid]
+        dyn = self._dynamic_pin_targets.get(sid)
+        if isinstance(dyn, dict) and "x" in dyn and "y" in dyn:
+            cx = int(round(float(dyn["x"]))) - pin.width() // 2
+            cy = int(round(float(dyn["y"]))) - pin.height() // 2
+        else:
+            cx = int(round(rx * w)) - pin.width() // 2
+            cy = int(round(ry * h)) - pin.height() // 2
+        cx = max(pad + 6, min(w - pin.width() - pad - 6, cx))
+        ins_active = bool(self._selected_slot and self._selected_slot in self._slot_page_idx)
+        if ins_active and cx + pin.width() > w - ins_w - pad - 14:
+            cx = max(pad + 6, w - ins_w - pad - pin.width() - 14)
+        cy = max(100, min(h - dock_h - pin.height() - 16, cy))
+        return QRect(cx, cy, pin.width(), pin.height())
+
+    def _play_pin_entrance(self, *, stagger: bool = True, hide_first: bool = False) -> None:
+        w = max(640, self.width())
+        h = max(460, self.height())
+        pad = 14
+        dock_h = 44
+        ins_w = min(378, max(320, int(w * 0.30)))
+        for idx, sid in enumerate(_MOUSE_SLOT_ANCHORS):
+            pin = self._pin_cards.get(sid)
+            if not pin:
+                continue
+            rect = self._pin_target_rect(sid, pin, w, h, ins_w, pad, dock_h)
+            if hide_first:
+                pin.setVisible(False)
+            delay = (45 + idx * 32) if stagger else 0
+            animate_panel_visibility(
+                pin, True, target_rect=rect, slide_dy=12, duration_ms=200, delay_ms=delay
+            )
+            pin.raise_()
+        if self._inspector_card.isVisible():
+            self._inspector_card.raise_()
+        QTimer.singleShot(520, self._snap_settled_pins)
+
+    def _snap_settled_pins(self) -> None:
+        w = max(640, self.width())
+        h = max(460, self.height())
+        ins_w = min(378, max(320, int(w * 0.30)))
+        self._apply_pin_positions(w, h, ins_w, 14, 44)
+
+    def _play_hud_entrance(self) -> None:
+        if os.environ.get("QT_QPA_PLATFORM", "").strip().lower() == "offscreen":
+            return
+        w = max(640, self.width())
+        h = max(460, self.height())
+        pad = 14
+        dock_h = 44
+        bars = (
+            (self._top_bar, QRect(pad, 10, w - 2 * pad, 46), -14, 210, 0),
+            (self._cam_bar, QRect(pad, 62, w - 2 * pad, 36), -10, 220, 35),
+            (self._bottom_dock, QRect(pad, h - dock_h - 10, w - 2 * pad, dock_h), 16, 230, 55),
+        )
+        for bar, rect, dy, dur, delay in bars:
+            bar.setVisible(False)
+            animate_panel_visibility(
+                bar, True, target_rect=rect, slide_dy=dy, duration_ms=dur, delay_ms=delay
+            )
+        if self._compat_shown_state:
+            self._compat_card.setVisible(False)
+            animate_panel_visibility(
+                self._compat_card,
+                True,
+                target_rect=self._compute_compat_rect(w, h),
+                slide_dy=18,
+                duration_ms=230,
+                delay_ms=45,
+            )
+            self._compat_card.raise_()
+        elif not self._intro_veil_active:
+            self._play_pin_entrance(stagger=True, hide_first=True)
+            self.view2d.replay_callout_animation()
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._relayout_hud()
@@ -1094,34 +1449,39 @@ class MouseGunsmithStageWidget(QWidget):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._relayout_hud()
+        if not self._hud_entered:
+            self._hud_entered = True
+            self._play_hud_entrance()
 
     def _relayout_hud(self) -> None:
         w = max(640, self.width())
         h = max(460, self.height())
         pad = 14
-        self._top_bar.setGeometry(pad, 10, w - 2 * pad, 46)
+        if not self._is_animating(self._top_bar):
+            self._top_bar.setGeometry(pad, 10, w - 2 * pad, 46)
         self._top_bar.raise_()
-        self._cam_bar.setGeometry(pad, 62, w - 2 * pad, 34)
+        if not self._is_animating(self._cam_bar):
+            self._cam_bar.setGeometry(pad, 62, w - 2 * pad, 36)
         self._cam_bar.raise_()
         dock_h = 44
-        self._bottom_dock.setGeometry(pad, h - dock_h - 10, w - 2 * pad, dock_h)
+        if not self._is_animating(self._bottom_dock):
+            self._bottom_dock.setGeometry(pad, h - dock_h - 10, w - 2 * pad, dock_h)
         self._bottom_dock.raise_()
 
-        ins_w = min(378, max(320, int(w * 0.30)))
-        max_ins_h = min(560, h - 166)
-        cur_page = self._ins_stack.currentWidget()
-        page_h = (cur_page.sizeHint().height() + 78) if cur_page is not None else max_ins_h
-        ins_h = max(210, min(max_ins_h, page_h))
-        self._inspector_card.setGeometry(w - ins_w - pad, 102, ins_w, ins_h)
+        ins_rect = self._compute_inspector_rect(w, h)
+        ins_w = ins_rect.width()
+        if not self._is_animating(self._inspector_card):
+            self._inspector_card.setGeometry(ins_rect)
 
-        cw = min(650, w - 2 * pad - 20)
-        ch = min(420, h - 170)
-        self._compat_card.setGeometry((w - cw) // 2, max(106, (h - ch) // 2), cw, ch)
+        compat_rect = self._compute_compat_rect(w, h)
+        if not self._is_animating(self._compat_card):
+            self._compat_card.setGeometry(compat_rect)
 
         pin_w = 168.0
         half_pin = pin_w * 0.5
         min_cx = pad + half_pin + 6
-        max_cx = (w - ins_w - pad - 14 - half_pin) if self._inspector_card.isVisible() else (w - pad - half_pin - 6)
+        ins_active = bool(self._selected_slot and self._selected_slot in self._slot_page_idx)
+        max_cx = (w - ins_w - pad - 14 - half_pin) if ins_active else (w - pad - half_pin - 6)
         if max_cx < min_cx + 40:
             min_cx = half_pin + 8
             max_cx = w - half_pin - 8
@@ -1146,24 +1506,20 @@ class MouseGunsmithStageWidget(QWidget):
         self._apply_pin_positions(w, h, ins_w, 14, 44)
 
     def _apply_pin_positions(self, w: int, h: int, ins_w: int, pad: int, dock_h: int) -> None:
-        show_pins = (not self._compat_card.isVisible()) and (not self._intro_veil_active)
-        for sid, (rx, ry) in _MOUSE_SLOT_ANCHORS.items():
+        show_pins = (not self._compat_shown_state) and (not self._intro_veil_active)
+        for sid in _MOUSE_SLOT_ANCHORS:
             pin = self._pin_cards.get(sid)
             if not pin:
                 continue
-            pin.setVisible(show_pins)
-            dyn = self._dynamic_pin_targets.get(sid)
-            if isinstance(dyn, dict) and "x" in dyn and "y" in dyn:
-                cx = int(round(float(dyn["x"]))) - pin.width() // 2
-                cy = int(round(float(dyn["y"]))) - pin.height() // 2
-            else:
-                cx = int(round(rx * w)) - pin.width() // 2
-                cy = int(round(ry * h)) - pin.height() // 2
-            cx = max(pad + 6, min(w - pin.width() - pad - 6, cx))
-            if self._inspector_card.isVisible() and cx + pin.width() > w - ins_w - pad - 14:
-                cx = max(pad + 6, w - ins_w - pad - pin.width() - 14)
-            cy = max(100, min(h - dock_h - pin.height() - 16, cy))
-            pin.move(cx, cy)
+            if not show_pins:
+                if not self._is_animating(pin):
+                    pin.setVisible(False)
+                continue
+            rect = self._pin_target_rect(sid, pin, w, h, ins_w, pad, dock_h)
+            if self._is_animating(pin):
+                continue
+            pin.setVisible(True)
+            pin.move(rect.topLeft())
             pin.raise_()
         if self._inspector_card.isVisible():
             self._inspector_card.raise_()
@@ -1173,9 +1529,14 @@ class MouseGunsmithStageWidget(QWidget):
     def begin_intro_veil(self, duration_ms: int = 1050) -> None:
         self._intro_veil_active = True
         for pin in self._pin_cards.values():
+            stop_panel_animation(pin)
             pin.setVisible(False)
         self._intro_veil_timer.start(max(300, duration_ms))
 
     def _end_intro_veil(self) -> None:
         self._intro_veil_active = False
-        self._relayout_hud()
+        if self.isVisible() and not self._compat_shown_state:
+            self._play_pin_entrance(stagger=True, hide_first=True)
+            self.view2d.replay_callout_animation()
+        else:
+            self._relayout_hud()

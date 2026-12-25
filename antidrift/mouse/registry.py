@@ -112,17 +112,41 @@ class MouseCompatibilityScan:
 
     def primary_for_model(self, model_id: str) -> CompatibleMouseMatch | None:
         matches = [m for m in self.compatible if m.spec.model_id == model_id]
-        if not matches:
-            return None
-        matches.sort(
-            key=lambda d: (
-                not d.spec.supports_native_control,
-                not d.is_feature_interface,
-                not d.has_permission,
-                d.hidraw_path,
+        if matches:
+            matches.sort(
+                key=lambda d: (
+                    not d.spec.supports_native_control,
+                    not d.is_feature_interface,
+                    not d.has_permission,
+                    d.hidraw_path,
+                )
             )
+            return matches[0]
+
+        spec = _MODELS_BY_ID.get(model_id)
+        if spec is None or not spec.supports_native_control or not spec.driver_id.startswith("atk_"):
+            return None
+        dongle_matches = [
+            d
+            for d in self.detected_dongles
+            if d.driver_id == spec.driver_id
+            and (not spec.usage_page or (d.usage_page, d.usage) == (spec.usage_page, spec.usage))
+        ]
+        if not dongle_matches:
+            return None
+        dongle_matches.sort(key=lambda d: (not d.is_feature_interface, not d.has_permission, d.hidraw_path))
+        d0 = dongle_matches[0]
+        return CompatibleMouseMatch(
+            spec=spec,
+            hidraw_path=d0.hidraw_path,
+            vendor_id=d0.vendor_id,
+            product_id=d0.product_id,
+            name=d0.name,
+            phys=d0.phys,
+            uniq=d0.uniq,
+            has_permission=d0.has_permission,
+            is_feature_interface=d0.is_feature_interface,
         )
-        return matches[0]
 
 
 _X8SE_SPEC = MouseModelSpec(
@@ -534,11 +558,25 @@ def verify_write_target_safety(
         raise ValueError(
             f"BLOQUEO DE SEGURIDAD: {hidraw_path} ({vid:04X}:{pid:04X}) es un periférico no-mouse."
         )
-    if (vid, pid) not in spec.vid_pids:
+    dongle_entries = _DONGLES_BY_VIDPID.get((vid, pid), ()) if spec.driver_id.startswith("atk_") else ()
+    matching_dongle = next(
+        (
+            d
+            for d in dongle_entries
+            if str(d.get("driver_id", "")) == spec.driver_id
+            and (not spec.usage_page or (int(d["usage_page"]), int(d["usage"])) == (spec.usage_page, spec.usage))
+        ),
+        None,
+    )
+    if (vid, pid) not in spec.vid_pids and matching_dongle is None:
         raise ValueError(
             f"BLOQUEO DE SEGURIDAD: {hidraw_path} ({vid:04X}:{pid:04X}) no coincide con {spec.display_name}."
         )
-    if not is_vendor_feature_rdesc(spec.model_id, rdesc):
+    has_feature_rdesc = is_vendor_feature_rdesc(spec.model_id, rdesc) or (
+        matching_dongle is not None
+        and (int(matching_dongle["usage_page"]), int(matching_dongle["usage"])) in extract_hid_usage_pairs(rdesc)
+    )
+    if not has_feature_rdesc:
         raise ValueError(
             f"BLOQUEO DE SEGURIDAD: {hidraw_path} no expone la interfaz Feature HID verificada para {spec.display_name}."
         )

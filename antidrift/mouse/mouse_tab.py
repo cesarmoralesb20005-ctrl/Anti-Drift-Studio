@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import weakref
+from datetime import datetime, timezone
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QMessageBox,
     QPushButton,
@@ -37,6 +39,21 @@ from .drivers import (
 )
 from .mouse_2d_widget import Mouse2DWidget
 from .mouse_gunsmith_stage import MouseGunsmithStageWidget
+from .profiles import (
+    MouseProfileStore,
+    load_mouse_profile_store,
+    save_mouse_profile_store,
+)
+from .telemetry import (
+    MouseTelemetryConfig,
+    _effective_relay_url,
+    collect_anonymous_mouse_diagnostics,
+    load_telemetry_config,
+    save_telemetry_config,
+    submit_report_hybrid,
+    unseen_auto_telemetry_devices,
+)
+from .telemetry_dialog import MouseTelemetryDialog
 from .registry import (
     CompatibleMouseMatch,
     MouseCompatibilityScan,
@@ -265,6 +282,29 @@ class _MouseBatteryPingThread(QThread):
             self.finished_ping.emit(None, str(exc))
 
 
+class _MouseTelemetryAutoWorker(QThread):
+    """Quiet background worker sending unseen unsupported mouse diagnostics only when opted-in."""
+
+    finished_auto = Signal(object)
+
+    def __init__(self, cfg: MouseTelemetryConfig, parent=None) -> None:
+        super().__init__(parent)
+        self._cfg = cfg
+
+    def run(self) -> None:
+        if not self._cfg.enabled or not _effective_relay_url(self._cfg.relay_url):
+            self.finished_auto.emit(None)
+            return
+        report = collect_anonymous_mouse_diagnostics(include_supported=False, allow_safe_hw_probe=True)
+        pending = unseen_auto_telemetry_devices(report, self._cfg)
+        if not pending:
+            self.finished_auto.emit(None)
+            return
+        trimmed = dict(report, devices=pending)
+        res = submit_report_hybrid(trimmed, self._cfg, allow_issue_url_fallback=False, timeout_s=6.0)
+        self.finished_auto.emit(res)
+
+
 class MouseTabWidget(QWidget):
     """Attack Shark X8 SE configuration studio integrated inside Anti-Drift Studio."""
 
@@ -275,6 +315,10 @@ class MouseTabWidget(QWidget):
         self._hw_baseline: X8SEMouseConfig | None = None
         self._loading_ui = False
         self._worker: QThread | None = None
+        self._telemetry_cfg: MouseTelemetryConfig = load_telemetry_config()
+        self._telemetry_worker: QThread | None = None
+        self._auto_telemetry_attempted: set[tuple[int, int]] = set()
+        self._profile_store: MouseProfileStore = load_mouse_profile_store()
         self._active_model_id: str = self._cfg.selected_mouse_model
         self._active_model_spec = get_mouse_model_spec(self._active_model_id)
         self._compat_scan = MouseCompatibilityScan(compatible=[], unsupported_mice=[])
@@ -306,6 +350,8 @@ class MouseTabWidget(QWidget):
         self._poll_timer.stop()
         if self._worker is not None and self._worker.isRunning():
             self._worker.wait(1500)
+        if self._telemetry_worker is not None and self._telemetry_worker.isRunning():
+            self._telemetry_worker.wait(1500)
 
     def _build_ui(self) -> None:
         root_lay = QVBoxLayout(self)
@@ -327,6 +373,13 @@ class MouseTabWidget(QWidget):
         self._gunsmith.battery_requested.connect(self._on_query_battery)
         self._gunsmith.reset_defaults_requested.connect(self._on_reset_defaults)
         self._gunsmith.install_udev_requested.connect(self._on_install_udev_rule)
+        self._gunsmith.telemetry_requested.connect(self._open_telemetry_dialog)
+        self._gunsmith.set_telemetry_status(self._telemetry_cfg.enabled)
+        self._gunsmith.profile_selected.connect(self._on_profile_selected)
+        self._gunsmith.profile_save_requested.connect(self._on_profile_save)
+        self._gunsmith.profile_new_requested.connect(self._on_profile_new)
+        self._gunsmith.profile_delete_requested.connect(self._on_profile_delete)
+        self._sync_profiles_ui()
 
         self._gunsmith.active_stage_changed.connect(self._on_gs_active_stage)
         self._gunsmith.dpi_enable_changed.connect(self._on_gs_dpi_enable)
@@ -418,6 +471,15 @@ class MouseTabWidget(QWidget):
         self._btn_udev.clicked.connect(self._on_install_udev_rule)
         self._btn_udev.setVisible(False)
         btn_row.addWidget(self._btn_udev)
+
+        self._btn_telemetry_2d = QPushButton("Telemetría: OFF")
+        self._btn_telemetry_2d.setObjectName("MiniPill")
+        self._btn_telemetry_2d.setToolTip(
+            "Diagnóstico anónimo opt-in hacia GitHub (desactivado por defecto)."
+        )
+        self._btn_telemetry_2d.setText("Telemetría: ON" if self._telemetry_cfg.enabled else "Telemetría: OFF")
+        self._btn_telemetry_2d.clicked.connect(self._open_telemetry_dialog)
+        btn_row.addWidget(self._btn_telemetry_2d)
 
         btn_row.addStretch(1)
 
@@ -910,6 +972,7 @@ class MouseTabWidget(QWidget):
                 battery_pct=self._battery_pct,
                 detail_text=detail_msg or self._detail_lbl.text(),
             )
+        self._maybe_auto_send_telemetry(scan)
 
     def _auto_initial_sync(self) -> None:
         if self._can_control_hardware():
@@ -1151,6 +1214,129 @@ class MouseTabWidget(QWidget):
                 )
         except Exception as exc:
             QMessageBox.warning(self, "Permisos udev", f"Error ejecutando pkexec: {exc}")
+
+    def _sync_telemetry_ui(self) -> None:
+        enabled = bool(self._telemetry_cfg.enabled)
+        if hasattr(self, "_btn_telemetry_2d"):
+            self._btn_telemetry_2d.setText("Telemetría: ON" if enabled else "Telemetría: OFF")
+        if hasattr(self, "_gunsmith"):
+            self._gunsmith.set_telemetry_status(enabled)
+
+    def _open_telemetry_dialog(self) -> None:
+        dlg = MouseTelemetryDialog(self)
+        dlg.config_changed.connect(self._on_telemetry_cfg_changed)
+        dlg.exec()
+        self._telemetry_cfg = load_telemetry_config()
+        self._sync_telemetry_ui()
+
+    def _on_telemetry_cfg_changed(self, cfg_obj) -> None:
+        if isinstance(cfg_obj, MouseTelemetryConfig):
+            self._telemetry_cfg = cfg_obj
+            self._sync_telemetry_ui()
+            if cfg_obj.enabled:
+                self._maybe_auto_send_telemetry(self._compat_scan)
+
+    def _maybe_auto_send_telemetry(self, scan: MouseCompatibilityScan) -> None:
+        if not self._start_background or not self._telemetry_cfg.enabled:
+            return
+        if not _effective_relay_url(self._telemetry_cfg.relay_url):
+            return
+        if self._telemetry_worker is not None and self._telemetry_worker.isRunning():
+            return
+        candidates = [
+            (u.vendor_id, u.product_id) for u in scan.unsupported_mice
+        ] + [
+            (m.vendor_id, m.product_id)
+            for m in scan.compatible
+            if m.spec.driver_id not in ("x8se", "atk_compx", "atk_bitmouse")
+        ]
+        if not candidates or all(vp in self._auto_telemetry_attempted for vp in candidates):
+            return
+        self._auto_telemetry_attempted.update(candidates)
+        tw = _MouseTelemetryAutoWorker(self._telemetry_cfg, self)
+        tw.finished_auto.connect(self._on_auto_telemetry_done)
+        self._telemetry_worker = tw
+        tw.start()
+
+    def _on_auto_telemetry_done(self, res) -> None:
+        self._telemetry_worker = None
+        if res is not None and getattr(res, "ok", False) and res.signatures_sent:
+            ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            for sig in res.signatures_sent:
+                self._telemetry_cfg.sent_signatures[sig] = f"{res.method}@{ts}"
+            save_telemetry_config(self._telemetry_cfg)
+
+    # ---------------------- Software Mouse Profiles ----------------------
+
+    def _sync_profiles_ui(self) -> None:
+        if hasattr(self, "_gunsmith"):
+            rows = [(p.id, p.name, p.builtin) for p in self._profile_store.profiles]
+            self._gunsmith.set_profiles(rows, self._profile_store.active_id)
+
+    def _on_profile_selected(self, profile_id: str) -> None:
+        if not profile_id:
+            return
+        match = next((p for p in self._profile_store.profiles if p.id == profile_id), None)
+        if match is None:
+            return
+        self._profile_store.active_id = match.id
+        save_mouse_profile_store(self._profile_store)
+        self._cfg = match.to_x8se_config(self._active_model_spec, self._cfg)
+        save_x8se_config(self._cfg)
+        self._apply_cfg_to_widgets()
+        self._sync_profiles_ui()
+        note = (
+            f"Perfil '{match.name}' cargado. Pulsa 'Aplicar al mouse' para grabarlo en el ratón."
+            if self._can_control_hardware()
+            else f"Perfil '{match.name}' cargado en vista previa."
+        )
+        self._detail_lbl.setText(note)
+        if hasattr(self, "_gunsmith"):
+            self._gunsmith.set_compatibility_state(
+                spec=self._active_model_spec,
+                scan=self._compat_scan,
+                matched=self._matched_compat,
+                mouse_online=self._mouse_online,
+                busy=False,
+                battery_pct=self._battery_pct,
+                detail_text=note,
+            )
+
+    def _on_profile_save(self) -> None:
+        cur = self._profile_store.active_profile()
+        updated = self._profile_store.update_profile_from_config(cur.id, self._cfg)
+        if updated is not None:
+            save_mouse_profile_store(self._profile_store)
+            self._sync_profiles_ui()
+            msg = f"Perfil '{updated.name}' guardado."
+            self._detail_lbl.setText(msg)
+            if hasattr(self, "_gunsmith"):
+                self._gunsmith._detail_lbl.setText(msg)
+
+    def _on_profile_new(self) -> None:
+        name, ok = QInputDialog.getText(
+            self,
+            "Nuevo perfil de mouse",
+            "Nombre del perfil (ej. Valorant, CS2, Edición):",
+        )
+        if not ok or not name.strip():
+            return
+        prof = self._profile_store.create_from_config(name.strip(), self._cfg)
+        save_mouse_profile_store(self._profile_store)
+        self._sync_profiles_ui()
+        msg = f"Perfil '{prof.name}' creado y activado."
+        self._detail_lbl.setText(msg)
+        if hasattr(self, "_gunsmith"):
+            self._gunsmith._detail_lbl.setText(msg)
+
+    def _on_profile_delete(self) -> None:
+        cur = self._profile_store.active_profile()
+        if cur.builtin:
+            return
+        if self._profile_store.delete_profile(cur.id):
+            save_mouse_profile_store(self._profile_store)
+            self._sync_profiles_ui()
+            self._on_profile_selected(self._profile_store.active_id)
 
     # ---------------------- 3D Gunsmith Handlers ----------------------
 

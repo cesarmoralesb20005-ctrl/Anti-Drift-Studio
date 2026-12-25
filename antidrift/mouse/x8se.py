@@ -785,18 +785,27 @@ def load_x8se_config(path: Path | None = None) -> X8SEMouseConfig:
     if not isinstance(raw, dict):
         return X8SEMouseConfig()
 
+    def _as_int(v: object, default: int) -> int:
+        if isinstance(v, bool):
+            return default
+        try:
+            return int(v)  # type: ignore[arg-type]
+        except (TypeError, ValueError, OverflowError):
+            return default
+
     def _parse_rgb_list(items: object, fallback: tuple[tuple[int, int, int], ...]) -> list[tuple[int, int, int]]:
         if not isinstance(items, list):
             return list(fallback)
         out: list[tuple[int, int, int]] = []
-        for c in items[:8]:
+        for idx, c in enumerate(items[:8]):
+            fb = fallback[idx] if idx < len(fallback) else fallback[0]
             if isinstance(c, (list, tuple)) and len(c) >= 3:
-                out.append((int(c[0]), int(c[1]), int(c[2])))
+                out.append((_as_int(c[0], fb[0]), _as_int(c[1], fb[1]), _as_int(c[2], fb[2])))
         return out or list(fallback)
 
     lc_raw = raw.get("light_color", [0, 255, 0])
     light_color = (
-        (int(lc_raw[0]), int(lc_raw[1]), int(lc_raw[2]))
+        (_as_int(lc_raw[0], 0), _as_int(lc_raw[1], 255), _as_int(lc_raw[2], 0))
         if isinstance(lc_raw, (list, tuple)) and len(lc_raw) >= 3
         else (0, 255, 0)
     )
@@ -804,26 +813,44 @@ def load_x8se_config(path: Path | None = None) -> X8SEMouseConfig:
     buttons: list[tuple[int, int, int]] = []
     if isinstance(btns_raw, list):
         for i in range(18):
+            fb_b = DEFAULT_BUTTON_SLOTS_18[i]
             if i < len(btns_raw) and isinstance(btns_raw[i], (list, tuple)) and len(btns_raw[i]) >= 3:
-                buttons.append((int(btns_raw[i][0]), int(btns_raw[i][1]), int(btns_raw[i][2])))
+                cand = (_as_int(btns_raw[i][0], fb_b[0]), _as_int(btns_raw[i][1], fb_b[1]), _as_int(btns_raw[i][2], fb_b[2]))
+                buttons.append(cand if cand in _ACTION_BY_TRIPLET else fb_b)
             else:
-                buttons.append(DEFAULT_BUTTON_SLOTS_18[i])
+                buttons.append(fb_b)
+    if not has_left_click(buttons or DEFAULT_BUTTON_SLOTS_18):
+        if buttons:
+            buttons[0] = LEFT_CLICK_TRIPLET
+
+    raw_stages = raw.get("dpi_stages", DEFAULT_DPI_VALUES)
+    dpi_stages = (
+        [_as_int(v, DEFAULT_DPI_VALUES[i] if i < len(DEFAULT_DPI_VALUES) else 800) for i, v in enumerate(raw_stages[:8])]
+        if isinstance(raw_stages, list)
+        else list(DEFAULT_DPI_VALUES)
+    )
+    raw_en = raw.get("dpi_enabled", [True] * 6 + [False, False])
+    dpi_enabled = (
+        [bool(v) if isinstance(v, bool) else (i < 6) for i, v in enumerate(raw_en[:8])]
+        if isinstance(raw_en, list)
+        else ([True] * 6 + [False, False])
+    )
 
     cfg = X8SEMouseConfig(
-        dpi_stages=[int(v) for v in raw.get("dpi_stages", DEFAULT_DPI_VALUES)][:8],
-        dpi_enabled=[bool(v) for v in raw.get("dpi_enabled", [True] * 6 + [False, False])][:8],
+        dpi_stages=dpi_stages,
+        dpi_enabled=dpi_enabled,
         dpi_colors=_parse_rgb_list(raw.get("dpi_colors"), DEFAULT_DPI_COLORS),
-        active_dpi_stage=int(raw.get("active_dpi_stage", 2)),
-        polling_rate_hz=int(raw.get("polling_rate_hz", 1000)),
-        debounce_ms=int(raw.get("debounce_ms", 8)),
-        sleep_minutes=int(raw.get("sleep_minutes", 10)),
-        light_mode=int(raw.get("light_mode", 0)),
-        light_brightness=int(raw.get("light_brightness", 8)),
-        light_breath_speed=int(raw.get("light_breath_speed", 5)),
+        active_dpi_stage=_as_int(raw.get("active_dpi_stage", 2), 2),
+        polling_rate_hz=_as_int(raw.get("polling_rate_hz", 1000), 1000),
+        debounce_ms=_as_int(raw.get("debounce_ms", 8), 8),
+        sleep_minutes=_as_int(raw.get("sleep_minutes", 10), 10),
+        light_mode=_as_int(raw.get("light_mode", 0), 0),
+        light_brightness=_as_int(raw.get("light_brightness", 8), 8),
+        light_breath_speed=_as_int(raw.get("light_breath_speed", 5), 5),
         light_color=light_color,
-        light_off_seconds=int(raw.get("light_off_seconds", 1)),
-        angle_snap=bool(raw.get("angle_snap", False)),
-        ripple_control=bool(raw.get("ripple_control", True)),
+        light_off_seconds=_as_int(raw.get("light_off_seconds", 1), 1),
+        angle_snap=bool(raw.get("angle_snap", False)) if isinstance(raw.get("angle_snap", False), bool) else False,
+        ripple_control=bool(raw.get("ripple_control", True)) if isinstance(raw.get("ripple_control", True), bool) else True,
         buttons=buttons or list(DEFAULT_BUTTON_SLOTS_18),
         selected_mouse_model=str(raw.get("selected_mouse_model", "attack_shark_x8_se") or "attack_shark_x8_se"),
         mouse_3d_colors=(

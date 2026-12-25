@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 import re
 from typing import Callable
 
-from PySide6.QtCore import QByteArray, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import Property, QByteArray, QEasingCurve, QPointF, QPropertyAnimation, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import theme
+from .animations import animate_dialog_entrance
 from .x8se import X8SEMouseConfig
 
 MOUSE_2D_ZONES: tuple[tuple[str, str], ...] = (
@@ -134,6 +136,10 @@ class MouseColorsDialog(QDialog):
         self._cb = on_live_change
         self._swatches: dict[str, QPushButton] = {}
         self._build_ui()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        animate_dialog_entrance(self)
 
     def _build_ui(self) -> None:
         t = theme.current()
@@ -264,6 +270,53 @@ class Mouse2DWidget(QWidget):
         self._svg_cache_key: tuple[str, str, str] | None = None
         self._svg_renderer: QSvgRenderer | None = None
 
+        self._shift_factor: float = 0.0
+        self._callout_progress: float = 1.0
+        self._shift_anim: QPropertyAnimation | None = None
+        self._callout_anim: QPropertyAnimation | None = None
+
+    def _get_shift_factor(self) -> float:
+        return self._shift_factor
+
+    def _set_shift_factor(self, val: float) -> None:
+        clamped = max(0.0, min(1.0, float(val)))
+        if abs(clamped - self._shift_factor) > 1e-4:
+            self._shift_factor = clamped
+            self.update()
+
+    shiftFactor = Property(float, _get_shift_factor, _set_shift_factor)
+
+    def _get_callout_progress(self) -> float:
+        return self._callout_progress
+
+    def _set_callout_progress(self, val: float) -> None:
+        clamped = max(0.0, min(1.0, float(val)))
+        if abs(clamped - self._callout_progress) > 1e-4:
+            self._callout_progress = clamped
+            self.update()
+
+    calloutProgress = Property(float, _get_callout_progress, _set_callout_progress)
+
+    def replay_callout_animation(self, duration_ms: int = 340) -> None:
+        """Smoothly animate leader lines drawing outward from mouse anchors."""
+        if self._callout_anim is not None:
+            self._callout_anim.stop()
+            self._callout_anim.deleteLater()
+            self._callout_anim = None
+        if os.environ.get("QT_QPA_PLATFORM", "").strip().lower() == "offscreen":
+            self._callout_progress = 1.0
+            self.update()
+            return
+        self._callout_progress = 0.0
+        anim = QPropertyAnimation(self, b"calloutProgress", self)
+        anim.setDuration(duration_ms)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._callout_anim = anim
+        anim.finished.connect(lambda: setattr(self, "_callout_anim", None))
+        anim.start()
+
     def set_model(self, model_id: str, display_name: str) -> None:
         self._model_id = str(model_id or "attack_shark_x8_se")
         self._model_display_name = str(display_name or "Attack Shark X8 SE")
@@ -303,15 +356,25 @@ class Mouse2DWidget(QWidget):
 
     def focus_slot(self, slot_id: str) -> None:
         self._selected_slot = str(slot_id or "")
-        if self._selected_slot == "sensor":
-            self._view_preset = "bottom"
-        elif self._selected_slot == "buttons":
-            self._view_preset = "studio"
-        elif self._selected_slot == "":
-            self._view_preset = "studio"
-        else:
-            if self._view_preset == "bottom":
-                self._view_preset = "studio"
+        # Always stay in crisp dual-view studio layout (never jump to legacy procedural views)
+        self._view_preset = "studio"
+        target_shift = 1.0 if self._selected_slot else 0.0
+        if self._shift_anim is not None:
+            self._shift_anim.stop()
+            self._shift_anim.deleteLater()
+            self._shift_anim = None
+        if os.environ.get("QT_QPA_PLATFORM", "").strip().lower() == "offscreen":
+            self._shift_factor = target_shift
+            self.update()
+            return
+        anim = QPropertyAnimation(self, b"shiftFactor", self)
+        anim.setDuration(230)
+        anim.setStartValue(self._shift_factor)
+        anim.setEndValue(target_shift)
+        anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._shift_anim = anim
+        anim.finished.connect(lambda: setattr(self, "_shift_anim", None))
+        anim.start()
         self.update()
 
     def set_mouse_state(
@@ -329,8 +392,19 @@ class Mouse2DWidget(QWidget):
         self.update()
 
     def set_callout_lines_visible(self, visible: bool) -> None:
+        was_vis = self._show_callout_lines
         self._show_callout_lines = bool(visible)
-        self.update()
+        if not self._show_callout_lines:
+            if self._callout_anim is not None:
+                self._callout_anim.stop()
+                self._callout_anim.deleteLater()
+                self._callout_anim = None
+            self._callout_progress = 0.0
+            self.update()
+        elif not was_vis:
+            self.replay_callout_animation()
+        else:
+            self.update()
 
     def set_hud_safe_bounds(
         self, min_rx: float, max_rx: float, top_ry: float, bot_ry: float, pin_w: float
@@ -529,7 +603,8 @@ class Mouse2DWidget(QWidget):
             idx = int(cls[1:])
             if cls in ("s21", "s22", "s29"):
                 hx = led_hex
-            elif not default_white and (idx >= 23 or cls == "s3"):
+                return f".{cls} {{ fill: {hx}; stroke: none; }}"
+            if not default_white and (idx >= 23 or cls == "s3"):
                 # Multiply light shading tones cleanly with custom shell tint
                 orig = QColor(hx)
                 tinted = QColor(
@@ -538,7 +613,10 @@ class Mouse2DWidget(QWidget):
                     round(c_shell.blue() * (orig.blue() / 255.0)),
                 )
                 hx = tinted.name().lower()
-            return f".{cls} {{ fill: {hx}; stroke: {hx}; stroke-width: 1.15px; stroke-linejoin: round; }}"
+            if idx >= 26 or cls == "s3":
+                # Bridge subpixel Photopea band gaps on shell only; keep dark/mid anti-alias paths unstroked
+                return f".{cls} {{ fill: {hx}; stroke: {hx}; stroke-width: 1.85px; stroke-linejoin: round; }}"
+            return f".{cls} {{ fill: {hx}; stroke: none; }}"
 
         patched = re.sub(r"\.(s\d+)\s*\{([^}]*)\}", patch_style, self._svg_raw_text)
         patched = re.sub(r'viewBox="[^"]+"', f'viewBox="{vb_str}"', patched, count=1)
@@ -553,17 +631,18 @@ class Mouse2DWidget(QWidget):
 
     def _draw_x8se_svg_view(self, p: QPainter, mode: str) -> dict[str, QPointF]:
         """Render the user's vectorized Photopea SVG with dynamic LED & non-overlapping callouts."""
+        sf = self._shift_factor
         if mode == "top":
             vb = QRectF(250.0, 205.0, 560.0, 1090.0)
-            shift_x = -80.0 if self._selected_slot else 0.0
+            shift_x = -80.0 * sf
             tgt = QRectF(500.0 + shift_x - 138.0, 42.0, 276.0, 536.0)
         elif mode == "side":
             vb = QRectF(835.0, 205.0, 415.0, 1090.0)
-            shift_x = -80.0 if self._selected_slot else 0.0
+            shift_x = -80.0 * sf
             tgt = QRectF(500.0 + shift_x - 102.0, 42.0, 204.0, 536.0)
         else:
             vb = QRectF(250.0, 205.0, 1005.0, 1090.0)
-            shift_x = -72.0 if self._selected_slot else 0.0
+            shift_x = -72.0 * sf
             tgt = QRectF(500.0 + shift_x - 246.0, 42.0, 492.0, 534.0)
 
         ren = self._get_x8se_svg_renderer(vb)
@@ -638,13 +717,16 @@ class Mouse2DWidget(QWidget):
                 "colors": map_svg(570.0, 880.0),
             }
 
-        # Studio split view (Top Left + Side Right from user's SVG)
+        # Studio split view:
+        #   Left mouse (Top view):  power_led (top), polling (mid), sensor (bottom)
+        #   Right mouse (Side view): dpi (top), buttons (mid), colors (bottom)
         zones = (
             ("power_led", QRectF(495.0, 250.0, 76.0, 60.0)),
-            ("dpi", QRectF(490.0, 330.0, 86.0, 195.0)),
-            ("polling", QRectF(565.0, 250.0, 215.0, 390.0)),
-            ("buttons", QRectF(955.0, 520.0, 100.0, 320.0)),
-            ("colors", QRectF(285.0, 650.0, 490.0, 600.0)),
+            ("polling", QRectF(315.0, 320.0, 200.0, 250.0)),
+            ("sensor", QRectF(320.0, 620.0, 420.0, 480.0)),
+            ("dpi", QRectF(940.0, 255.0, 210.0, 215.0)),
+            ("buttons", QRectF(945.0, 470.0, 115.0, 210.0)),
+            ("colors", QRectF(920.0, 720.0, 260.0, 480.0)),
         )
         for sid, r_svg in zones:
             tl = map_svg(r_svg.left(), r_svg.top())
@@ -655,10 +737,10 @@ class Mouse2DWidget(QWidget):
 
         return {
             "power_led": map_svg(533.0, 281.0),
-            "dpi": map_svg(533.0, 425.0),
-            "polling": map_svg(660.0, 465.0),
-            "buttons": map_svg(1002.0, 610.0),
+            "polling": map_svg(415.0, 445.0),
             "sensor": map_svg(485.0, 770.0),
+            "dpi": map_svg(1045.0, 375.0),
+            "buttons": map_svg(985.0, 585.0),
             "colors": map_svg(1070.0, 960.0),
         }
 
@@ -1295,13 +1377,13 @@ class Mouse2DWidget(QWidget):
         min_y = max(half_pin_h + 6.0, top_ry * h)
         max_y = min(h - half_pin_h - 6.0, bot_ry * h)
 
-        # Anchor-specific outer preferred coordinates well outside center mouse footprint
+        # Left column points to Left mouse (top view); Right column points to Right mouse (side view) -> zero crossings
         prefs: dict[str, tuple[float, float]] = {
             "power_led": (0.12 * w, 0.22 * h),
-            "buttons": (0.11 * w, 0.49 * h),
+            "polling": (0.11 * w, 0.49 * h),
             "sensor": (0.12 * w, 0.76 * h),
             "dpi": (0.88 * w, 0.22 * h),
-            "polling": (0.89 * w, 0.49 * h),
+            "buttons": (0.89 * w, 0.49 * h),
             "colors": (0.88 * w, 0.76 * h),
         }
         nodes = []
@@ -1335,10 +1417,13 @@ class Mouse2DWidget(QWidget):
     def _draw_callout_lines(
         self, p: QPainter, targets: dict[str, dict[str, float]], t: dict[str, str]
     ) -> None:
+        prog = max(0.0, min(1.0, float(self._callout_progress)))
+        if prog <= 0.01:
+            return
         ac = QColor(t["accent"])
         ac_bright = QColor(t["accent_bright"])
         txt_c = QColor(t["text"])
-        muted_c = QColor(t["muted"])
+        alpha_mul = min(1.0, prog / 0.30)
 
         for sid, tgt in targets.items():
             anchor = self._anchor_pts_widget.get(sid)
@@ -1346,31 +1431,68 @@ class Mouse2DWidget(QWidget):
                 continue
             cx, cy = float(tgt["x"]), float(tgt["y"])
             is_sel = sid == self._selected_slot
-            edge_y = cy + (18.0 if anchor.y() > cy else -18.0)
-            mid_x = anchor.x() + (cx - anchor.x()) * 0.45
+            # Connect cleanly to the inner vertical border of the 168px pin card
+            edge_x = cx + (84.0 if anchor.x() >= cx else -84.0)
+            mid_x = anchor.x() + (edge_x - anchor.x()) * 0.42
+
+            p1 = QPointF(mid_x, cy)
+            p2 = QPointF(edge_x, cy)
+            seg1_len = ((p1.x() - anchor.x()) ** 2 + (p1.y() - anchor.y()) ** 2) ** 0.5
+            seg2_len = abs(p2.x() - p1.x())
+            total_len = max(1e-4, seg1_len + seg2_len)
+            draw_len = total_len * prog
 
             path = QPainterPath()
             path.moveTo(anchor)
-            path.lineTo(QPointF(mid_x, edge_y))
-            path.lineTo(QPointF(cx, edge_y))
+            if draw_len <= seg1_len and seg1_len > 1e-4:
+                f = draw_len / seg1_len
+                path.lineTo(
+                    QPointF(
+                        anchor.x() + (p1.x() - anchor.x()) * f,
+                        anchor.y() + (p1.y() - anchor.y()) * f,
+                    )
+                )
+            else:
+                path.lineTo(p1)
+                if seg2_len > 1e-4:
+                    f = min(1.0, (draw_len - seg1_len) / seg2_len)
+                    path.lineTo(QPointF(p1.x() + (p2.x() - p1.x()) * f, cy))
+                else:
+                    path.lineTo(p2)
 
             p.setBrush(Qt.BrushStyle.NoBrush)
             if is_sel:
-                p.setPen(QPen(_with_alpha(ac, 96), 4.6))
+                p.setPen(QPen(_with_alpha(ac, int(96 * alpha_mul)), 4.6))
                 p.drawPath(path)
-                p.setPen(QPen(ac_bright, 1.9))
+                p.setPen(QPen(_with_alpha(ac_bright, int(255 * alpha_mul)), 1.9))
                 p.drawPath(path)
             else:
                 # Subtle dark halo keeps leader line legible across both dark ESD mat & bright white shell
-                p.setPen(QPen(QColor(12, 14, 18, 175), 3.4))
+                p.setPen(QPen(QColor(12, 14, 18, int(175 * alpha_mul)), 3.4))
                 p.drawPath(path)
-                p.setPen(QPen(_with_alpha(txt_c, 155), 1.25))
+                p.setPen(QPen(_with_alpha(txt_c, int(155 * alpha_mul)), 1.25))
                 p.drawPath(path)
 
-            p.setPen(QPen(ac_bright if is_sel else QColor(14, 16, 20, 210), 1.6))
-            p.setBrush(_with_alpha(ac, 75) if is_sel else _with_alpha(txt_c, 220))
-            r_outer = 8.0 if is_sel else 5.2
+            p.setPen(
+                QPen(
+                    _with_alpha(ac_bright, int(255 * alpha_mul))
+                    if is_sel
+                    else QColor(14, 16, 20, int(210 * alpha_mul)),
+                    1.6,
+                )
+            )
+            p.setBrush(
+                _with_alpha(ac, int(75 * alpha_mul))
+                if is_sel
+                else _with_alpha(txt_c, int(220 * alpha_mul))
+            )
+            r_outer = (8.0 if is_sel else 5.2) * (0.65 + 0.35 * alpha_mul)
             p.drawEllipse(anchor, r_outer, r_outer)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(ac_bright if is_sel else QColor(18, 20, 24))
-            p.drawEllipse(anchor, 3.6 if is_sel else 2.2, 3.6 if is_sel else 2.2)
+            p.setBrush(
+                _with_alpha(ac_bright, int(255 * alpha_mul))
+                if is_sel
+                else QColor(18, 20, 24, int(255 * alpha_mul))
+            )
+            r_inner = (3.6 if is_sel else 2.2) * (0.65 + 0.35 * alpha_mul)
+            p.drawEllipse(anchor, r_inner, r_inner)
